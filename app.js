@@ -1,6 +1,6 @@
 'use strict';
 /* I miei conti — app personale, dati sul dispositivo + sincronizzazione con il proprio Google Drive. */
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const COLLS = ['accounts', 'categories', 'tx', 'recurring'];
 const GROUPS = [['bank', 'Banche'], ['cash', 'Contanti'], ['savings', 'Risparmi e investimenti'], ['loan', 'Prestiti da restituire'], ['other', 'Altri conti']];
 const SYM = { EUR: '€', PEN: 'S/', GBP: '£', USD: '$', AUD: 'A$', MXN: 'MX$', CLP: 'CLP' };
@@ -301,13 +301,13 @@ function syncChip() {
   if (!tokenValid()) return `<button class="syncchip off" data-action="sync">${S.dirty ? 'Da sincronizzare · tocca' : 'Tocca per sincronizzare'}</button>`;
   return `<button class="syncchip ok" data-action="sync">✓ Drive aggiornato</button>`;
 }
-const TITLES = { conti: 'I miei conti', calendario: 'Calendario', riepiloghi: 'Riepiloghi', grafici: 'Grafici', luca: 'Conti con Luca', controllo: 'Controllo banca', ricorrenti: 'Pagamenti ricorrenti', movimenti: 'Tutti i movimenti', impostazioni: 'Impostazioni', conto: 'Conto', benvenuta: 'Benvenuta' };
+const TITLES = { conti: 'I miei conti', calendario: 'Calendario', riepiloghi: 'Riepiloghi', grafici: 'Grafici', luca: 'Conti con Luca', categoria: 'Categoria', controllo: 'Controllo banca', ricorrenti: 'Pagamenti ricorrenti', movimenti: 'Tutti i movimenti', impostazioni: 'Impostazioni', conto: 'Conto', benvenuta: 'Benvenuta' };
 function renderTop() {
   const d = new Date();
   const sub = S.view === 'conti' ? `<div class="sub">${d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}</div>` : '';
-  const back = ['luca', 'controllo', 'ricorrenti', 'movimenti', 'impostazioni', 'conto'].includes(S.view) ? `<button class="iconbtn only-mobile" data-action="back" aria-label="Indietro" style="margin-left:-10px">${svg('back')}</button>` : '';
-  const title = S.view === 'conto' ? (acc(S.p.id)?.name || 'Conto') : TITLES[S.view];
-  $('#top').innerHTML = `<div class="row" style="justify-content:flex-start;gap:4px">${back}<div><h1>${esc(title)}</h1>${sub}</div></div><div class="row" style="gap:4px">${syncChip()}${S.view === 'conti' ? `<button class="iconbtn" data-go="impostazioni" aria-label="Impostazioni">${svg('gear')}</button>` : ''}</div>`;
+  const back = ['luca', 'controllo', 'ricorrenti', 'movimenti', 'impostazioni', 'conto', 'categoria'].includes(S.view) ? `<button class="iconbtn only-mobile" data-action="back" aria-label="Indietro" style="margin-left:-10px">${svg('back')}</button>` : '';
+  const title = S.view === 'conto' ? (acc(S.p.id)?.name || 'Conto') : S.view === 'categoria' ? (cat(S.p.id)?.name || 'Senza categoria') : TITLES[S.view];
+  $('#top').innerHTML = `<div class="row" style="justify-content:flex-start;gap:4px">${back}<div><h1>${esc(title)}</h1>${sub}</div></div><div class="row" style="gap:4px">${syncChip()}${S.view !== 'movimenti' ? `<button class="iconbtn" data-go="movimenti" aria-label="Cerca movimenti">${svg('search')}</button>` : ''}${S.view === 'conti' ? `<button class="iconbtn" data-go="impostazioni" aria-label="Impostazioni">${svg('gear')}</button>` : ''}</div>`;
 }
 function render() {
   if (!S.db) return;
@@ -402,13 +402,21 @@ VIEWS.conto = () => {
 };
 
 VIEWS.movimenti = () => {
-  const q = (S.p.q || '').toLowerCase();
+  const q = (S.p.q || '').trim().toLowerCase(); const ty = S.p.ty || 'all'; const exact = !!S.p.exact;
   let txs = live('tx');
   if (S.p.check) txs = needsCheck();
-  if (q) txs = txs.filter((t) => `${t.note || ''} ${catPath(t.categoryId)} ${acc(t.accountId)?.name || ''} ${(t.labels || []).join(' ')} ${t.amount}`.toLowerCase().includes(q));
+  if (q) txs = txs.filter((t) => exact ? (t.note || '').trim().toLowerCase() === q : `${t.note || ''} ${catPath(t.categoryId)} ${acc(t.accountId)?.name || ''} ${(t.labels || []).join(' ')} ${String(t.amount).replace('.', ',')} ${t.amount}`.toLowerCase().includes(q));
+  if (ty !== 'all') txs = txs.filter((t) => t.type === ty);
   txs = txs.sort((a, b) => b.date.localeCompare(a.date));
-  return `<div class="row" style="gap:8px;margin-top:6px"><input class="in" type="search" placeholder="Cerca per nota, categoria, conto, importo…" value="${esc(S.p.q || '')}" data-search></div>
+  const tot = { in: {}, out: {} };
+  for (const t of txs) if (t.type !== 'transfer') { const c = curOf(t); tot[t.type][c] = (tot[t.type][c] || 0) + t.amount; }
+  const line = (o) => Object.entries(o).map(([c, v]) => fmt(v, c)).join(' · ') || '—';
+  const seg = [['all', 'Tutti'], ['out', 'Uscite'], ['in', 'Entrate'], ['transfer', 'Trasferimenti']].map(([k, l]) => `<button data-mv="ty" data-v="${k}" aria-pressed="${ty === k}">${l}</button>`).join('');
+  return `<div class="row" style="gap:8px;margin-top:6px"><input class="in" type="search" placeholder="Cerca per nome, categoria, conto, importo…" value="${esc(S.p.q || '')}" data-search></div>
+  <div class="seg" style="margin-top:10px">${seg}</div>
+  ${q ? `<label class="row small muted" style="justify-content:flex-start;gap:8px;margin:8px 2px"><input type="checkbox" data-mv-exact ${exact ? 'checked' : ''}> Solo con questo nome esatto</label>` : ''}
   ${S.p.check ? '<div class="alert" style="margin-top:10px">Movimenti da verificare: aprili, correggi importo o categoria e togli la spunta "da verificare".</div>' : ''}
+  ${q || ty !== 'all' ? `<div class="grid2" style="margin-top:10px"><div class="kpi"><span>Uscite trovate</span><span class="num" style="font-size:16px">${line(tot.out)}</span></div><div class="kpi"><span>Entrate trovate</span><span class="num pos" style="font-size:16px">${line(tot.in)}</span></div></div>` : ''}
   <div class="section"><span>${txs.length} movimenti</span></div><div class="list">${txs.slice(0, 300).map((t) => txRow(t)).join('') || '<div class="empty">Nessun risultato</div>'}</div>${txs.length > 300 ? '<div class="empty small">Mostro i primi 300: affina la ricerca</div>' : ''}`;
 };
 
@@ -445,7 +453,7 @@ VIEWS.riepiloghi = () => {
   let txs = live('tx').filter((t) => t.type === 'out' && pf.f(t));
   let title;
   if (labels.includes(dim)) { txs = txs.filter((t) => t.labels?.includes(dim)); title = `Totale speso · ${dim}`; }
-  else if (dim === 'luca') { txs = txs.filter((t) => t.luca && t.luca.mode !== 'none'); title = 'Spese con Luca'; }
+  else if (dim === 'luca') { txs = txs.filter((t) => t.luca && t.luca.mode !== 'none'); title = 'Spese divise con Luca (totale speso, non quanto ti deve)'; }
   else { txs = txs.filter((t) => t.accountId); title = 'Totale uscite'; }
   const byCat = (t) => (dim === 'cat' ? (p.top ? cat(t.categoryId)?.name : topCat(t.categoryId)?.name) : catPath(t.categoryId)) || 'Senza categoria';
   const nCats = new Set(txs.map(byCat)).size;
@@ -481,19 +489,53 @@ VIEWS.riepiloghi = () => {
 };
 
 VIEWS.grafici = () => {
-  const m = S.p.m || ym(today()); const [y, mo] = m.split('-').map(Number);
+  const m = S.p.m || ym(today()); const [y, mo] = m.split('-').map(Number); const ty = S.p.ty || 'out';
   const by = {}; let tot = 0;
-  for (const t of live('tx')) { if (t.type !== 'out' || !t.date.startsWith(m) || !countsAsMine(t)) continue; const k = topCat(t.categoryId)?.name || 'Senza categoria'; by[k] = (by[k] || 0) + eurOf(t); tot += eurOf(t); }
+  for (const t of live('tx')) { if (t.type !== ty || !t.date.startsWith(m) || !countsAsMine(t)) continue; const c = topCat(t.categoryId); const k = c?.id || '-'; by[k] = (by[k] || 0) + eurOf(t); tot += eurOf(t); }
   const rows = Object.entries(by).sort((a, b) => b[1] - a[1]); const max = rows[0]?.[1] || 1;
   const months = []; for (let i = 5; i >= 0; i--) months.push(ym(addMonths(m + '-01', -i, 1)));
   const ss = months.map((k) => ({ k, ...monthSums(k) })); const top = Math.max(1, ...ss.map((s) => Math.max(s.inc, s.out)));
   const prev = ym(addMonths(m + '-01', -1, 1)), next = ym(addMonths(m + '-01', 1, 1));
-  return `<div class="row" style="margin-top:2px"><button class="iconbtn" data-go="grafici" data-m="${prev}" aria-label="Mese precedente">${svg('back')}</button><strong style="font-size:18px">${MONTHS[mo - 1][0].toUpperCase() + MONTHS[mo - 1].slice(1)} ${y}</strong><button class="iconbtn" data-go="grafici" data-m="${next}" aria-label="Mese successivo">${svg('next')}</button></div>
-  <div class="cols"><div class="wide"><div class="card pad stack" style="margin-top:8px"><div class="row"><strong>Uscite del mese</strong><span class="num" style="font-weight:650">${fmt(tot)}</span></div>
-  ${rows.map(([k, v]) => `<div class="stack" style="gap:4px"><div class="row small"><span style="font-size:13px">${esc(k)}</span><span class="num" style="font-size:13px;color:var(--ink2)">${fmt(v)}</span></div><div class="bar"><div style="width:${Math.max(1.5, (v / max) * 100)}%"></div></div></div>`).join('') || '<div class="empty">Nessuna uscita</div>'}</div></div>
+  const seg = [['out', 'Uscite'], ['in', 'Entrate']].map(([k, l]) => `<button data-gr-ty="${k}" aria-pressed="${ty === k}">${l}</button>`).join('');
+  return `<div class="row" style="margin-top:2px"><button class="iconbtn" data-go="grafici" data-m="${prev}" data-ty="${ty}" aria-label="Mese precedente">${svg('back')}</button><strong style="font-size:18px">${MONTHS[mo - 1][0].toUpperCase() + MONTHS[mo - 1].slice(1)} ${y}</strong><button class="iconbtn" data-go="grafici" data-m="${next}" data-ty="${ty}" aria-label="Mese successivo">${svg('next')}</button></div>
+  <div class="seg" style="margin-top:6px">${seg}</div>
+  <div class="cols"><div class="wide"><div class="card pad stack" style="margin-top:8px"><div class="row"><strong>${ty === 'out' ? 'Uscite' : 'Entrate'} del mese</strong><span class="num" style="font-weight:650">${fmt(tot)}</span></div>
+  ${rows.map(([k, v]) => `<button class="stack" data-go="categoria" data-id="${k}" data-y="${y}" data-m="${m}" style="gap:4px;border:0;background:transparent;padding:4px 0;text-align:left;cursor:pointer;width:100%"><div class="row small"><span style="font-size:13px">${esc(cat(k)?.name || 'Senza categoria')} ›</span><span class="num" style="font-size:13px;color:var(--ink2)">${fmt(v)} · ${Math.round((v / (tot || 1)) * 100)}%</span></div><div class="bar"><div style="width:${Math.max(1.5, (v / max) * 100)}%"></div></div></button>`).join('') || `<div class="empty">Nessuna ${ty === 'out' ? 'uscita' : 'entrata'}</div>`}
+  <div class="small muted">Tocca una categoria per vedere l'andamento dell'anno e le singole voci.</div></div></div>
   <div class="narrow"><div class="card pad stack" style="margin-top:8px"><div class="row"><strong>Ultimi 6 mesi</strong><div class="legend"><span><i style="background:var(--acc)"></i>Entrate</span><span><i style="background:var(--bar2)"></i>Uscite</span></div></div>
   <div class="chart" role="img" aria-label="Entrate e uscite degli ultimi sei mesi">${ss.map((s) => `<div class="col"><div class="bars"><div style="background:var(--acc);height:${Math.round((s.inc / top) * 120)}px" title="Entrate ${fmt(s.inc)}"></div><div style="background:var(--bar2);height:${Math.round((s.out / top) * 120)}px" title="Uscite ${fmt(s.out)}"></div></div><span class="small muted">${MSHORT[+s.k.slice(5) - 1]}</span></div>`).join('')}</div>
   <div class="small muted">Importi in euro. Esclusi trasferimenti tra conti e spese pagate da Luca.</div></div></div></div>`;
+};
+
+function lineChart(vals, labels, sel) {
+  const W = 340, H = 150, pl = 8, pr = 8, pt = 14, pb = 22; const max = Math.max(1, ...vals);
+  const x = (i) => pl + (i * (W - pl - pr)) / (vals.length - 1); const yv = (v) => pt + (H - pt - pb) * (1 - v / max);
+  const pts = vals.map((v, i) => `${x(i).toFixed(1)},${yv(v).toFixed(1)}`).join(' ');
+  const area = `${x(0)},${H - pb} ${pts} ${x(vals.length - 1)},${H - pb}`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Andamento mensile" style="display:block;overflow:visible">
+    <line x1="${pl}" y1="${H - pb}" x2="${W - pr}" y2="${H - pb}" stroke="#E6E2DA"/>
+    <polygon points="${area}" fill="#1E5E58" opacity=".08"/>
+    <polyline points="${pts}" fill="none" stroke="#1E5E58" stroke-width="2.2" stroke-linejoin="round"/>
+    ${vals.map((v, i) => `<g data-cm="${i}" style="cursor:pointer"><rect x="${x(i) - 12}" y="${pt - 10}" width="24" height="${H - pt + 6}" fill="transparent"/><circle cx="${x(i)}" cy="${yv(v)}" r="${i === sel ? 5 : 3.2}" fill="${i === sel ? '#1E5E58' : '#fff'}" stroke="#1E5E58" stroke-width="2"/><text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="${i === sel ? '#1E5E58' : '#6B6760'}" font-weight="${i === sel ? 700 : 400}">${labels[i]}</text></g>`).join('')}
+    <text x="${pl}" y="9" font-size="10" fill="#6B6760">max ${fmt0(max)}</text>
+  </svg>`;
+}
+VIEWS.categoria = () => {
+  const c = cat(S.p.id); const y = S.p.y || today().slice(0, 4); const mSel = S.p.m && S.p.m.startsWith(y) ? S.p.m : null;
+  const isTop = c && !c.parentId; const ids = new Set(c ? [c.id, ...(isTop ? live('categories').filter((x) => x.parentId === c.id).map((x) => x.id) : [])] : []);
+  const ty = c?.type || 'out';
+  const all = live('tx').filter((t) => t.type === ty && countsAsMine(t) && t.date.startsWith(y) && (c ? ids.has(t.categoryId) : !t.categoryId));
+  const vals = Array(12).fill(0); for (const t of all) vals[+t.date.slice(5, 7) - 1] += eurOf(t);
+  const tot = vals.reduce((a, b) => a + b, 0); const nM = y === today().slice(0, 4) ? +today().slice(5, 7) : 12;
+  const list = (mSel ? all.filter((t) => t.date.startsWith(mSel)) : all).sort((a, b) => b.date.localeCompare(a.date));
+  const subs = {}; if (isTop) for (const t of list) { const k = t.categoryId === c.id ? c.name : cat(t.categoryId)?.name; subs[k] = (subs[k] || 0) + eurOf(t); }
+  const subRows = Object.entries(subs).sort((a, b) => b[1] - a[1]); const sMax = subRows[0]?.[1] || 1;
+  return `<div class="row" style="margin-top:2px"><button class="iconbtn" data-go="categoria" data-id="${c?.id || '-'}" data-y="${+y - 1}" aria-label="Anno precedente">${svg('back')}</button><strong style="font-size:18px">${y}</strong><button class="iconbtn" data-go="categoria" data-id="${c?.id || '-'}" data-y="${+y + 1}" aria-label="Anno successivo">${svg('next')}</button></div>
+  <div class="grid2" style="margin-top:6px"><div class="kpi"><span>Totale ${y}</span><span class="num">${fmt(tot)}</span></div><div class="kpi"><span>Media al mese</span><span class="num">${fmt(tot / Math.max(1, nM))}</span></div></div>
+  <div class="card pad" style="margin-top:10px">${lineChart(vals, MSHORT, mSel ? +mSel.slice(5) - 1 : -1)}<div class="small muted" style="margin-top:4px">Importi in euro. Tocca un mese per vedere solo quelle voci.</div></div>
+  ${subRows.length > 1 ? `<div class="section"><span>Sottocategorie${mSel ? ' · ' + MONTHS[+mSel.slice(5) - 1] : ''}</span></div><div class="card pad stack">${subRows.map(([k, v]) => `<div class="stack" style="gap:4px"><div class="row"><span style="font-size:13px">${esc(k)}</span><span class="num" style="font-size:13px;color:var(--ink2)">${fmt(v)}</span></div><div class="bar"><div style="width:${Math.max(1.5, (v / sMax) * 100)}%"></div></div></div>`).join('')}</div>` : ''}
+  <div class="section"><span>${mSel ? MONTHS[+mSel.slice(5) - 1] + ' ' + y : 'Tutto il ' + y} · ${list.length} voci</span>${mSel ? `<button class="btn small ghost" data-go="categoria" data-id="${c?.id || '-'}" data-y="${y}">Tutto l'anno</button>` : ''}</div>
+  <div class="list">${list.map((t) => txRow(t)).join('') || '<div class="empty">Nessuna voce</div>'}</div>`;
 };
 
 VIEWS.luca = () => {
@@ -768,6 +810,7 @@ function txForm(id, preset = {}) {
       <label class="f">Nota<input class="in" data-fi="note" value="${esc(f.note || '')}" placeholder="Facoltativa"></label>
       ${f.needsCheck ? `<label class="row card pad" style="justify-content:flex-start;gap:10px"><input type="checkbox" data-fc="needsCheck" checked> <span>Da verificare (togli la spunta quando è giusto)</span></label>` : ''}
       <button class="btn primary" data-action="save-tx" style="height:52px">Salva</button>
+      ${!F.isNew && f.note ? '<button class="btn ghost" data-action="same-name">Tutti i movimenti con questo nome</button>' : ''}
       ${!F.isNew ? '<button class="btn danger" data-action="del-tx">Elimina movimento</button>' : ''}
       <span class="small muted" style="text-align:center">Resta su questo dispositivo e va su Drive appena c'è linea.</span>`;
   };
@@ -804,6 +847,7 @@ function txForm(id, preset = {}) {
       if (!rec.needsCheck) delete rec.needsCheck;
       put('tx', rec); closeSheet(); render(); toast('Salvato');
     } else if (b.dataset.action === 'del-tx') { if (confirm('Eliminare questo movimento?')) { del('tx', f.id); closeSheet(); render(); toast('Eliminato'); } }
+    else if (b.dataset.action === 'same-name') { const q = (f.note || '').trim(); closeSheet(); setTimeout(() => go('movimenti', { q, exact: true }), 300); }
     else if (b.dataset.action === 'close') closeSheet();
   };
 }
@@ -878,12 +922,15 @@ function catsForm() {
 /* ---------------- eventi ---------------- */
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#sheet')) return;
-  const el = e.target.closest('[data-go],[data-action],[data-edit],[data-day],[data-rp],[data-rp-open],[data-rp-nav],[data-luca],[data-bank-add]');
+  const el = e.target.closest('[data-go],[data-action],[data-edit],[data-day],[data-rp],[data-rp-open],[data-rp-nav],[data-luca],[data-bank-add],[data-gr-ty],[data-mv],[data-cm]');
   if (!el) return;
   const d = el.dataset;
-  if (d.go) { const p = {}; if (d.id) p.id = d.id; if (d.m) p.m = d.m; if (d.all) p.all = 1; return go(d.go, p); }
+  if (d.go) { const p = {}; if (d.id) p.id = d.id; if (d.m) p.m = d.m; if (d.y) p.y = d.y; if (d.ty) p.ty = d.ty; if (d.all) p.all = 1; return go(d.go, p); }
   if (d.edit) return txForm(d.edit);
   if (d.day) { S.p = { ...S.p, d: +d.day }; return render(); }
+  if (d.grTy) { S.p = { ...S.p, ty: d.grTy }; return render(); }
+  if (d.mv) { S.p = { ...S.p, [d.mv]: d.v }; return render(); }
+  if (d.cm !== undefined && el.hasAttribute('data-cm')) { const y = S.p.y || today().slice(0, 4); const m = `${y}-${pad(+d.cm + 1)}`; S.p = { ...S.p, y, m: S.p.m === m ? null : m }; return render(); }
   if (d.rp) { S.p = { ...S.p, [d.rp]: d.v, open: null }; if (d.rp === 'dim') { delete S.p.by; if (d.v !== 'cat') delete S.p.top; } return render(); }
   if (d.rpOpen !== undefined && el.hasAttribute('data-rp-open')) { S.p = { ...S.p, open: d.rpOpen || null }; render(); if (d.rpOpen) setTimeout(() => $('#view .section:last-of-type')?.scrollIntoView({ behavior: 'smooth' }), 30); return; }
   if (d.rpNav) { const pf = periodFilter({ ...S.p, per: S.p.per || 'sempre' }); S.p = { ...S.p, ...(d.rpNav === 'prev' ? pf.prev : pf.next), open: null }; return render(); }
@@ -932,6 +979,7 @@ document.addEventListener('change', async (e) => {
     st.updatedAt = now(); save(); toast('Salvato'); return;
   }
   if (t.dataset.rate) { const st = S.db.settings; const v = parseNum(t.value); if (v > 0) { st.monthlyRates.PEN[t.dataset.rate] = v; const dr = st.dailyRates || {}; Object.keys(dr).filter((k) => k.startsWith(t.dataset.rate)).forEach((k) => delete dr[k].PEN); st.updatedAt = now(); save(); toast('Cambio aggiornato'); } return; }
+  if (t.matches('[data-mv-exact]')) { S.p = { ...S.p, exact: t.checked }; return render(); }
   if (t.matches('[data-rp-sel]')) { S.p = { ...S.p, top: t.value || null, open: null }; return render(); }
   if (t.matches('[data-bank-acc]')) { BANK.accountId = t.value; BANK.parsed = null; BANK.error = null; return render(); }
   if (t.matches('[data-bank-bal]')) { BANK.parsed.endBalance = parseNum(t.value); return render(); }
@@ -990,7 +1038,7 @@ async function start() {
   if (!S.db.settings.clientId && localStorage.getItem('clientId')) S.db.settings.clientId = localStorage.getItem('clientId');
   const fresh = !Object.keys(S.db.tx).length && !localStorage.getItem('started');
   const hash = location.hash.slice(1);
-  S.view = fresh ? 'benvenuta' : (VIEWS[hash] && hash !== 'conto' ? hash : 'conti');
+  S.view = fresh ? 'benvenuta' : (VIEWS[hash] && !['conto', 'categoria', 'benvenuta'].includes(hash) ? hash : 'conti');
   history.replaceState({ view: S.view, p: {} }, '', '#' + S.view);
   processRecurring(); render();
   refreshRates().then(() => render());
