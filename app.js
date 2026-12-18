@@ -1,6 +1,6 @@
 'use strict';
 /* I miei conti — app personale, dati sul dispositivo + sincronizzazione con il proprio Google Drive. */
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const COLLS = ['accounts', 'categories', 'tx', 'recurring'];
 const GROUPS = [['bank', 'Banche'], ['cash', 'Contanti'], ['savings', 'Risparmi e investimenti'], ['loan', 'Prestiti da restituire'], ['other', 'Altri conti']];
 const SYM = { EUR: '€', PEN: 'S/', GBP: '£', USD: '$', AUD: 'A$', MXN: 'MX$', CLP: 'CLP' };
@@ -283,12 +283,14 @@ async function sync(interactive = false) {
 function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(() => { if (tokenValid()) sync(false); else renderTop(); }, 4000); }
 
 /* ---------------- navigazione ---------------- */
-const NAV = [['conti', 'Conti', 'home'], ['calendario', 'Calendario', 'cal'], ['riepiloghi', 'Riepiloghi', 'list'], ['grafici', 'Grafici', 'chart']];
-const SIDE_EXTRA = [['luca', 'Conti con Luca', 'luca'], ['controllo', 'Controllo banca', 'bank'], ['ricorrenti', 'Ricorrenti', 'repeat'], ['movimenti', 'Tutti i movimenti', 'search'], ['impostazioni', 'Impostazioni', 'gear']];
+const NAV = [['conti', 'Conti', 'home'], ['calendario', 'Calendario', 'cal'], ['menu', 'Menu', 'list'], ['grafici', 'Grafici', 'chart']];
+const SIDE_EXTRA = [['riepiloghi', 'Riepiloghi', 'list'], ['mesi', 'Entrate e uscite per mese', 'chart'], ['movimenti', 'Movimenti e ricerca', 'search'], ['luca', 'Conti con Luca', 'luca'], ['prestiti', 'Prestiti', 'bank'], ['controllo', 'Controllo banca', 'bank'], ['ricorrenti', 'Ricorrenti', 'repeat'], ['impostazioni', 'Impostazioni', 'gear']];
 function go(view, p = {}) { if (view !== S.view) { S.selMode = false; S.sel.clear(); } S.view = view; S.p = p; history.pushState({ view, p }, '', '#' + view); render(); window.scrollTo(0, 0); }
 window.addEventListener('popstate', (e) => { if (S.sheet) { closeSheet(false); return; } const st = e.state || { view: 'conti', p: {} }; S.view = st.view; S.p = st.p || {}; render(); });
 function renderNav() {
-  const mk = ([v, l, i]) => `<button data-go="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${svg(i)}<span>${l}</span></button>`;
+  const SUB = ['riepiloghi', 'mesi', 'movimenti', 'luca', 'prestiti', 'controllo', 'ricorrenti', 'impostazioni'];
+  const cur = (v) => S.view === v || (v === 'menu' && SUB.includes(S.view) && window.innerWidth < 900);
+  const mk = ([v, l, i]) => `<button data-go="${v}" ${cur(v) ? 'aria-current="page"' : ''}>${svg(i)}<span>${l}</span></button>`;
   $('#bottomnav').innerHTML = NAV.map(mk).join('');
   $('#sidenav').innerHTML = NAV.map(mk).join('') + '<div style="height:10px"></div>' + SIDE_EXTRA.map(mk).join('');
 }
@@ -301,11 +303,11 @@ function syncChip() {
   if (!tokenValid()) return `<button class="syncchip off" data-action="sync">${S.dirty ? 'Da sincronizzare · tocca' : 'Tocca per sincronizzare'}</button>`;
   return `<button class="syncchip ok" data-action="sync">✓ Drive aggiornato</button>`;
 }
-const TITLES = { conti: 'I miei conti', calendario: 'Calendario', riepiloghi: 'Riepiloghi', grafici: 'Grafici', luca: 'Conti con Luca', categoria: 'Categoria', controllo: 'Controllo banca', ricorrenti: 'Pagamenti ricorrenti', movimenti: 'Tutti i movimenti', impostazioni: 'Impostazioni', conto: 'Conto', benvenuta: 'Benvenuta' };
+const TITLES = { conti: 'I miei conti', calendario: 'Calendario', riepiloghi: 'Riepiloghi', grafici: 'Grafici', luca: 'Conti con Luca', categoria: 'Categoria', menu: 'Menu', prestiti: 'Prestiti da restituire', mesi: 'Entrate e uscite per mese', controllo: 'Controllo banca', ricorrenti: 'Pagamenti ricorrenti', movimenti: 'Tutti i movimenti', impostazioni: 'Impostazioni', conto: 'Conto', benvenuta: 'Benvenuta' };
 function renderTop() {
   const d = new Date();
   const sub = S.view === 'conti' ? `<div class="sub">${d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}</div>` : '';
-  const back = ['luca', 'controllo', 'ricorrenti', 'movimenti', 'impostazioni', 'conto', 'categoria'].includes(S.view) ? `<button class="iconbtn only-mobile" data-action="back" aria-label="Indietro" style="margin-left:-10px">${svg('back')}</button>` : '';
+  const back = ['luca', 'controllo', 'ricorrenti', 'movimenti', 'impostazioni', 'conto', 'categoria', 'riepiloghi', 'prestiti', 'mesi'].includes(S.view) ? `<button class="iconbtn only-mobile" data-action="back" aria-label="Indietro" style="margin-left:-10px">${svg('back')}</button>` : '';
   const title = S.view === 'conto' ? (acc(S.p.id)?.name || 'Conto') : S.view === 'categoria' ? (cat(S.p.id)?.name || 'Senza categoria') : TITLES[S.view];
   $('#top').innerHTML = `<div class="row" style="justify-content:flex-start;gap:4px">${back}<div><h1>${esc(title)}</h1>${sub}</div></div><div class="row" style="gap:4px">${syncChip()}${S.view !== 'movimenti' ? `<button class="iconbtn" data-go="movimenti" aria-label="Cerca movimenti">${svg('search')}</button>` : ''}${S.view === 'conti' ? `<button class="iconbtn" data-go="impostazioni" aria-label="Impostazioni">${svg('gear')}</button>` : ''}</div>`;
 }
@@ -371,19 +373,12 @@ VIEWS.benvenuta = () => `
     </div>
   </div>`;
 
-VIEWS.conti = () => {
-  const bal = balances(); const m = ym(today()); const ms = monthSums(m);
-  const al = alerts(); const accs = live('accounts').filter((a) => !a.archived).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  let h = `<div class="grid2" style="margin-top:6px"><div class="kpi"><span>Uscite ${MONTHS[+m.slice(5) - 1]}</span><span class="num">${fmt(ms.out)}</span></div><div class="kpi"><span>Entrate ${MONTHS[+m.slice(5) - 1]}</span><span class="num pos">${fmt(ms.inc)}</span></div></div>`;
-  for (const a of al) {
-    if (a.kind === 'low') h += `<div class="alert" style="margin-top:10px">${svg('warn', 20)}<div><strong>${dLabel(a.r.nextDate)} · ${esc(a.r.name)} ${fmt(a.r.amount, a.a.currency)}</strong><div>Su ${esc(a.a.name)} resterebbero ${fmt(a.after, a.a.currency)}. Ricordati di ricaricare il conto.</div><div class="acts"><button class="btn small warn" data-go="ricorrenti">Vedi i ricorrenti</button></div></div></div>`;
-    else h += `<div class="alert" style="margin-top:10px">${svg('repeat', 20)}<div><strong>Inserito in automatico: ${esc(a.t.note)} ${fmt(a.t.amount, curOf(a.t))}</strong><div>${dLabel(a.t.date)} da ${esc(acc(a.t.accountId)?.name || '')}. Se non è stato pagato, annullalo.</div><div class="acts"><button class="btn small warn" data-action="auto-ok" data-id="${a.t.id}">Va bene</button><button class="btn small warn" data-action="auto-undo" data-id="${a.t.id}">Non è stato pagato</button></div></div></div>`;
-  }
-  const todo = lucaTodo().length, chk = needsCheck().length;
-  if (todo || chk) h += `<div class="alert" style="margin-top:10px;background:var(--acc-l);color:var(--acc)">${svg('luca', 20)}<div>${todo ? `<div><strong>${todo} spese</strong> da dividere o no con Luca.</div>` : ''}${chk ? `<div><strong>${chk} movimenti</strong> da verificare.</div>` : ''}<div class="acts">${todo ? '<button class="btn small" data-go="luca">Assegna con Luca</button>' : ''}${chk ? '<button class="btn small" data-action="show-check">Verifica</button>' : ''}</div></div></div>`;
+function accGroups(groups) {
+  const bal = balances(); const accs = live('accounts').filter((a) => !a.archived).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  let h = '';
   for (const [g, label] of GROUPS) {
-    const list = accs.filter((a) => a.group === g && !a.parentId);
-    const kids = accs.filter((a) => a.group === g && a.parentId);
+    if (!groups.includes(g)) continue;
+    const list = accs.filter((a) => a.group === g && !a.parentId); const kids = accs.filter((a) => a.group === g && a.parentId);
     if (!list.length && !kids.length) continue;
     let tot = 0; [...list, ...kids].forEach((a) => (tot += toEur(bal[a.id] || 0, a.currency)));
     h += `<div class="section"><span>${label}</span><span class="num">≈ ${fmt0(tot)}</span></div><div class="list">`;
@@ -393,8 +388,52 @@ VIEWS.conti = () => {
     }
     h += '</div>';
   }
-  const lb = lucaBalance();
-  { // entrate e uscite per mese
+  return h;
+}
+VIEWS.conti = () => {
+  const bal = balances(); const m = ym(today()); const ms = monthSums(m); const al = alerts();
+  let h = `<div class="grid2" style="margin-top:6px"><div class="kpi"><span>Uscite ${MONTHS[+m.slice(5) - 1]}</span><span class="num">${fmt(ms.out)}</span></div><div class="kpi"><span>Entrate ${MONTHS[+m.slice(5) - 1]}</span><span class="num pos">${fmt(ms.inc)}</span></div></div>`;
+  for (const a of al) {
+    if (a.kind === 'low') h += `<div class="alert" style="margin-top:10px">${svg('warn', 20)}<div><strong>${dLabel(a.r.nextDate)} · ${esc(a.r.name)} ${fmt(a.r.amount, a.a.currency)}</strong><div>Su ${esc(a.a.name)} resterebbero ${fmt(a.after, a.a.currency)}. Ricordati di ricaricare il conto.</div><div class="acts"><button class="btn small warn" data-go="ricorrenti">Vedi i ricorrenti</button></div></div></div>`;
+    else h += `<div class="alert" style="margin-top:10px">${svg('repeat', 20)}<div><strong>Inserito in automatico: ${esc(a.t.note)} ${fmt(a.t.amount, curOf(a.t))}</strong><div>${dLabel(a.t.date)} da ${esc(acc(a.t.accountId)?.name || '')}. Se non è stato pagato, annullalo.</div><div class="acts"><button class="btn small warn" data-action="auto-ok" data-id="${a.t.id}">Va bene</button><button class="btn small warn" data-action="auto-undo" data-id="${a.t.id}">Non è stato pagato</button></div></div></div>`;
+  }
+  h += accGroups(['bank', 'cash', 'savings', 'other']);
+  const arch = live('accounts').filter((a) => a.archived);
+  if (arch.length) h += `<details style="margin-top:14px"><summary class="muted small" style="cursor:pointer;padding:6px 2px">Archivio (${arch.length} conti)</summary><div class="list" style="margin-top:6px">${arch.map((a) => `<button class="item" data-go="conto" data-id="${a.id}"><span class="t"><span>${esc(a.name)}</span></span><span class="v num">${fmt(bal[a.id] || 0, a.currency)}</span></button>`).join('')}</div></details>`;
+  return h;
+};
+
+VIEWS.menu = () => {
+  const todo = lucaTodo().length, chk = needsCheck().length; const lb = lucaBalance();
+  const bal = balances(); const loans = live('accounts').filter((a) => a.group === 'loan' && !a.archived);
+  const loanTot = loans.reduce((x, a) => x + toEur(bal[a.id] || 0, a.currency), 0);
+  const recs = live('recurring').filter((r) => r.active).sort((a, b) => (a.nextDate || '').localeCompare(b.nextDate || ''));
+  const it = (view, title, sub, val = '', icn = 'next') => `<button class="item" data-go="${view}"><span class="t"><span>${title}</span>${sub ? `<span class="s">${sub}</span>` : ''}</span><span class="row" style="gap:6px"><span class="v num">${val}</span>${svg(icn, 18)}</span></button>`;
+  return `${chk ? `<div class="alert" style="margin-top:6px">${svg('warn', 20)}<div><strong>${chk} movimenti da verificare</strong><div class="acts"><button class="btn small warn" data-action="show-check">Verifica</button></div></div></div>` : ''}
+  <div class="section"><span>Analisi</span></div><div class="list">
+    ${it('riepiloghi', 'Riepiloghi', 'Casa, terreno, società, per categoria')}
+    ${it('mesi', 'Entrate e uscite per mese', 'Grafico e mese per mese')}
+    ${it('movimenti', 'Ultimi movimenti e ricerca', `${live('tx').length} movimenti`)}
+  </div>
+  <div class="section"><span>Soldi da avere e da dare</span></div><div class="list">
+    ${it('luca', 'Conti con Luca', todo ? `${todo} spese da assegnare` : 'Tutto assegnato', fmt(lb))}
+    ${it('prestiti', 'Prestiti da restituire', loans.map((a) => a.name.replace('Prestito ', '')).join(', '), fmt0(loanTot))}
+  </div>
+  <div class="section"><span>Controlli</span></div><div class="list">
+    ${it('controllo', 'Controllo banca', 'Carica il file della banca')}
+    ${it('ricorrenti', 'Pagamenti ricorrenti', recs.length ? `prossimo: ${esc(recs[0].name)} il ${dLabel(recs[0].nextDate)}` : 'Nessuno')}
+  </div>
+  <div class="section"><span>App</span></div><div class="list">${it('impostazioni', 'Impostazioni', 'Drive, backup, categorie, cambi')}</div>`;
+};
+
+VIEWS.prestiti = () => {
+  const h = accGroups(['loan']);
+  return (h || '<div class="empty">Nessun prestito</div>') + '<div class="small muted" style="margin:10px 2px;line-height:1.5">Apri un prestito e tocca "Registra una restituzione" quando restituisci dei soldi: il saldo scende da solo.</div>';
+};
+
+VIEWS.mesi = () => {
+  let h = '';
+  {
     const yr = S.p.hy || today().slice(0, 4); const ms = Array.from({ length: 12 }, (_, i) => `${yr}-${pad(i + 1)}`);
     const ss = ms.map((k) => ({ k, ...monthSums(k) })); const top = Math.max(1, ...ss.map((x) => Math.max(x.inc, x.out)));
     const lastM = yr === today().slice(0, 4) ? +today().slice(5, 7) : 12; const shown = ss.slice(0, lastM).reverse();
@@ -405,12 +444,6 @@ VIEWS.conti = () => {
     <div class="small muted">In euro. Tocca un mese per aprirlo nel calendario.</div></div>
     <div class="list" style="margin-top:8px">${shown.map((x) => `<button class="item" data-go="calendario" data-m="${x.k}"><span class="t"><span>${MONTHS[+x.k.slice(5) - 1][0].toUpperCase() + MONTHS[+x.k.slice(5) - 1].slice(1)}</span><span class="s num">entrate ${fmt(x.inc)} · uscite ${fmt(x.out)}</span></span><span class="v num ${x.inc - x.out >= 0 ? 'pos' : ''}">${fmt(x.inc - x.out, 'EUR', true)}</span></button>`).join('')}</div>`;
   }
-  h += `<div class="section"><span>Con Luca</span></div><div class="list"><button class="item" data-go="luca"><span class="t"><span>Luca ti deve</span>${todo ? `<span class="s">${todo} spese da assegnare</span>` : ''}</span><span class="v num">${fmt(lb)}</span></button></div>`;
-  const rec = live('tx').sort((a, b) => b.date.localeCompare(a.date) || (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 6);
-  h += `<div class="section"><span>Ultimi movimenti</span><button class="btn small ghost" data-go="movimenti">Tutti</button></div><div class="list">${rec.map((t) => txRow(t)).join('') || '<div class="empty">Ancora nessun movimento</div>'}</div>`;
-  const arch = live('accounts').filter((a) => a.archived);
-  if (arch.length) h += `<details style="margin-top:14px"><summary class="muted small" style="cursor:pointer;padding:6px 2px">Archivio (${arch.length} conti)</summary><div class="list" style="margin-top:6px">${arch.map((a) => `<button class="item" data-go="conto" data-id="${a.id}"><span class="t"><span>${esc(a.name)}</span></span><span class="v num">${fmt(bal[a.id] || 0, a.currency)}</span></button>`).join('')}</div></details>`;
-  h += `<div class="wrap only-mobile" style="margin-top:18px"><button class="chip" data-go="luca">Conti con Luca</button><button class="chip" data-go="controllo">Controllo banca</button><button class="chip" data-go="ricorrenti">Ricorrenti</button><button class="chip" data-go="movimenti">Cerca movimenti</button></div>`;
   return h;
 };
 
@@ -827,7 +860,7 @@ VIEWS.impostazioni = () => {
   <div class="section"><span>Conti con Luca</span></div><div class="card pad stack"><div class="grid2"><label class="f">Saldo di partenza (€)<input class="in" inputmode="decimal" data-set="lucaAmount" value="${esc(String(st.lucaOpening?.amount ?? 0).replace('.', ','))}"></label><label class="f">Alla data<input class="in" type="date" data-set="lucaDate" value="${esc(st.lucaOpening?.date || '')}"></label></div></div>
   <div class="section"><span>Cambio medio soles per 1 euro</span></div><div class="card pad stack"><div class="small muted">Si aggiorna da solo quando c'è linea. Puoi correggere un mese a mano.</div>
     <div class="grid2">${rates.map(([k, v]) => `<label class="f">${MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}<input class="in" inputmode="decimal" data-rate="${k}" value="${monthRate('PEN', k).toFixed(4).replace('.', ',')}"></label>`).join('')}</div></div>
-  <div class="small muted" style="margin:18px 2px">Versione ${VERSION}</div>`;
+  <div class="section"><span>Versione dell'app</span></div><div class="card pad stack"><div class="row"><span>Versione ${VERSION}</span><button class="btn small" data-action="update-app">Cerca aggiornamenti</button></div><div class="small muted">Scarica subito l'ultima versione da GitHub. I tuoi dati non vengono toccati.</div></div>`;
 };
 
 /* ---------------- moduli (sheet) ---------------- */
@@ -1050,6 +1083,7 @@ document.addEventListener('click', async (e) => {
     case 'sel-edit': return bulkForm();
     case 'back': return history.back();
     case 'sync': return sync(true);
+    case 'update-app': return updateApp();
     case 'start-empty': localStorage.setItem('started', '1'); return go('conti');
     case 'auto-ok': { const t = S.db.tx[d.id]; t.seen = true; put('tx', t); return render(); }
     case 'auto-undo': { if (confirm('Elimino questo movimento inserito in automatico?')) { del('tx', d.id); render(); } return; }
@@ -1151,6 +1185,18 @@ function exportRp() {
   download(`riepilogo-${dim}-${today()}.csv`, '\uFEFF' + rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(';')).join('\n'), 'text/csv');
 }
 
+async function updateApp() {
+  if (!navigator.onLine) return toast('Serve la linea per aggiornare');
+  toast('Aggiorno…');
+  try {
+    if (S.dirty && tokenValid()) await sync(false);
+    await IDB.set('db', S.db);
+    const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
+    for (const r of regs) await r.unregister();
+    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+  } catch (e) { /* si ricarica comunque */ }
+  location.reload();
+}
 /* ---------------- avvio ---------------- */
 async function start() {
   try { S.db = await IDB.get('db'); } catch (e) { S.db = null; }
@@ -1168,6 +1214,6 @@ async function start() {
   window.addEventListener('online', () => { renderTop(); refreshRates(); if (tokenValid()) sync(false); });
   window.addEventListener('offline', renderTop);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { processRecurring() && render(); if (tokenValid() && S.dirty) sync(false); } });
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
 }
 start();
