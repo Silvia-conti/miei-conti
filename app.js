@@ -1,6 +1,6 @@
 'use strict';
 /* I miei conti — app personale, dati sul dispositivo + sincronizzazione con il proprio Google Drive. */
-const VERSION = '1.6.0';
+const VERSION = '1.7.1';
 const COLLS = ['accounts', 'categories', 'tx', 'recurring'];
 const GROUPS = [['bank', 'Banche'], ['cash', 'Contanti'], ['savings', 'Risparmi e investimenti'], ['loan', 'Prestiti da restituire'], ['other', 'Altri conti']];
 const SYM = { EUR: '€', PEN: 'S/', GBP: '£', USD: '$', AUD: 'A$', MXN: 'MX$', CLP: 'CLP' };
@@ -143,6 +143,7 @@ function balances(upto) {
     if (t.type === 'in' && t.accountId) b[t.accountId] = (b[t.accountId] || 0) + t.amount;
     else if (t.type === 'out' && t.accountId) b[t.accountId] = (b[t.accountId] || 0) - t.amount;
     else if (t.type === 'transfer') { b[t.accountId] = (b[t.accountId] || 0) - t.amount; b[t.toAccountId] = (b[t.toAccountId] || 0) + (t.toAmount ?? t.amount); }
+    else if (t.type === 'adj' && t.accountId) b[t.accountId] = (b[t.accountId] || 0) + t.amount;
   }
   return b;
 }
@@ -166,7 +167,7 @@ function lucaEffect(t) {
 function lucaBalance() { const op = S.db.settings.lucaOpening || { amount: 0 }; return live('tx').reduce((s, t) => s + lucaEffect(t), op.amount); }
 const lucaTodo = () => live('tx').filter((t) => t.lucaTodo && !t.luca && t.date > (S.db.settings.lucaOpening?.date || '')).sort((a, b) => b.date.localeCompare(a.date));
 const needsCheck = () => live('tx').filter((t) => t.needsCheck).sort((a, b) => a.date.localeCompare(b.date));
-const countsAsMine = (t) => t.type !== 'transfer' && t.accountId && !t.lucaRepay;
+const countsAsMine = (t) => (t.type === 'in' || t.type === 'out') && t.accountId && !t.lucaRepay;
 
 /* ---------------- ricorrenti ---------------- */
 function processRecurring() {
@@ -276,7 +277,7 @@ async function sync(interactive = false) {
       }
     }
     S.dirty = false; localStorage.removeItem('dirty'); S.lastSync = new Date(); localStorage.setItem('lastSync', S.lastSync.toISOString());
-    if (merged.changedLocal) { processRecurring(); render(); }
+    if (merged.changedLocal) { processRecurring(); scanTransfers(); render(); }
   } catch (e) { S.syncErr = e.message; }
   S.syncing = false; renderTop();
 }
@@ -335,7 +336,7 @@ const okMark = (t) => (t.ok ? '<span class="okmark" title="Controllato">✓ cont
 function selBar() {
   if (!S.selMode) return `<button class="btn small ghost" data-action="sel-on">Seleziona</button>`;
   const ids = [...S.sel]; const txs = ids.map((id) => S.db.tx[id]).filter(Boolean);
-  const tot = {}; for (const t of txs) { if (t.type === 'transfer') continue; const c = curOf(t); tot[c] = (tot[c] || 0) + (t.type === 'in' ? t.amount : -t.amount); }
+  const tot = {}; for (const t of txs) { if (t.type !== 'in' && t.type !== 'out') continue; const c = curOf(t); tot[c] = (tot[c] || 0) + (t.type === 'in' ? t.amount : -t.amount); }
   return `<div class="selbar"><strong>${ids.length} selezionati</strong><span class="num small">${Object.entries(tot).map(([c, v]) => fmt(v, c, true)).join(' · ')}</span>
     <span class="wrap"><button class="btn small ghost" data-action="sel-all">Tutti</button><button class="btn small ghost" data-action="sel-none">Nessuno</button>
     <button class="btn small" data-action="sel-ok" ${ids.length ? '' : 'disabled'}>Segna controllati</button><button class="btn small" data-action="sel-edit" ${ids.length ? '' : 'disabled'}>Modifica insieme</button>
@@ -345,7 +346,9 @@ function selBar() {
 function txRow(t, showAcc = true) {
   const cur = curOf(t);
   let title, sub, val, cls = '';
-  if (t.type === 'transfer') {
+  if (t.type === 'adj') {
+    title = 'Correzione saldo' + (t.note ? ' · ' + t.note : ''); sub = `${dLabel(t.date)}${showAcc ? ' · ' + (acc(t.accountId)?.name || '') : ''}`; val = fmt(t.amount, cur, true); if (t.amount > 0) cls = 'pos';
+  } else if (t.type === 'transfer') {
     title = t.note || 'Trasferimento'; sub = `${dLabel(t.date)} · ${acc(t.accountId)?.name || '?'} → ${acc(t.toAccountId)?.name || '?'}`; val = fmt(t.amount, cur);
   } else {
     title = t.categoryId ? catPath(t.categoryId) : (t.lucaRepay ? 'Rimborso di Luca' : 'Da classificare');
@@ -452,15 +455,15 @@ VIEWS.conto = () => {
   const txs = live('tx').filter((t) => t.accountId === a.id || t.toAccountId === a.id).sort((x, y) => x.date.localeCompare(y.date));
   let run = a.opening || 0; const rows = [];
   for (const t of txs) {
-    const amt = t.type === 'transfer' ? (t.toAccountId === a.id ? (t.toAmount ?? t.amount) : -t.amount) : (t.type === 'in' ? t.amount : -t.amount);
+    const amt = t.type === 'adj' ? t.amount : t.type === 'transfer' ? (t.toAccountId === a.id ? (t.toAmount ?? t.amount) : -t.amount) : (t.type === 'in' ? t.amount : -t.amount);
     run += amt; rows.push([t, amt, run]);
   }
   const lim = S.p.all ? rows.length : 80;
   const shown = rows.slice(-lim).reverse();
   return `<div class="kpi dark" style="margin-top:6px"><span>Saldo</span><span class="num" style="font-size:28px">${fmt(run, a.currency)}</span><span class="s small">${esc(GROUPS.find((g) => g[0] === a.group)?.[1] || '')}${a.parentId ? ' · dentro ' + esc(acc(a.parentId)?.name || '') : ''}</span></div>
-  <div class="wrap" style="margin-top:10px"><button class="btn small ghost" data-action="edit-account" data-id="${a.id}">Modifica conto</button>${a.group === 'loan' ? `<button class="btn small" data-action="repay" data-id="${a.id}">Registra una restituzione</button>` : ''}</div>
+  <div class="wrap" style="margin-top:10px">${a.group !== 'loan' ? `<button class="btn small" data-action="new-acc" data-id="${a.id}">+ Aggiungi</button>` : ''}<button class="btn small ghost" data-action="edit-account" data-id="${a.id}">Modifica conto</button>${a.group !== 'loan' ? `<button class="btn small ghost" data-action="adj" data-id="${a.id}">Correggi saldo</button>` : ''}${a.group === 'loan' ? `<button class="btn small" data-action="repay" data-id="${a.id}">Registra una restituzione</button>` : ''}</div>
   <div class="section"><span>Movimenti</span><span class="row" style="gap:8px;text-transform:none;letter-spacing:0"><span class="num">${rows.length}</span>${S.selMode ? '' : selBar()}</span></div>${S.selMode ? selBar() : ''}
-  <div class="list">${(S.visible = shown.map(([t]) => t.id), '')}${shown.map(([t, amt, r]) => `<button ${rowOpen(t)}>${selBox(t)}<span class="t"><span>${esc(t.type === 'transfer' ? (t.note || 'Trasferimento') + (t.toAccountId === a.id ? ' da ' + (acc(t.accountId)?.name || '') : ' a ' + (acc(t.toAccountId)?.name || '')) : (t.categoryId ? catPath(t.categoryId) : 'Da classificare') + (t.note ? ' · ' + t.note : ''))}</span><span class="s">${okMark(t)}${dLabel(t.date)} · saldo ${fmt(r, a.currency)}</span></span><span class="v num ${amt > 0 ? 'pos' : ''}">${fmt(amt, a.currency, true)}</span></button>`).join('') || '<div class="empty">Nessun movimento</div>'}</div>
+  <div class="list">${(S.visible = shown.map(([t]) => t.id), '')}${shown.map(([t, amt, r]) => `<button ${rowOpen(t)}>${selBox(t)}<span class="t"><span>${esc(t.type === 'adj' ? 'Correzione saldo' + (t.note ? ' · ' + t.note : '') : t.type === 'transfer' ? (t.note || 'Trasferimento') + (t.toAccountId === a.id ? ' da ' + (acc(t.accountId)?.name || '') : ' a ' + (acc(t.toAccountId)?.name || '')) : (t.categoryId ? catPath(t.categoryId) : 'Da classificare') + (t.note ? ' · ' + t.note : ''))}</span><span class="s">${okMark(t)}${dLabel(t.date)} · saldo ${fmt(r, a.currency)}</span></span><span class="v num ${amt > 0 ? 'pos' : ''}">${fmt(amt, a.currency, true)}</span></button>`).join('') || '<div class="empty">Nessun movimento</div>'}</div>
   ${rows.length > lim ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-go="conto" data-id="${a.id}" data-all="1">Mostra tutti (${rows.length})</button>` : ''}`;
 };
 
@@ -472,7 +475,7 @@ VIEWS.movimenti = () => {
   if (ty !== 'all') txs = txs.filter((t) => t.type === ty);
   txs = txs.sort((a, b) => b.date.localeCompare(a.date));
   const tot = { in: {}, out: {} };
-  for (const t of txs) if (t.type !== 'transfer') { const c = curOf(t); tot[t.type][c] = (tot[t.type][c] || 0) + t.amount; }
+  for (const t of txs) if (t.type === 'in' || t.type === 'out') { const c = curOf(t); tot[t.type][c] = (tot[t.type][c] || 0) + t.amount; }
   const line = (o) => Object.entries(o).map(([c, v]) => fmt(v, c)).join(' · ') || '—';
   const seg = [['all', 'Tutti'], ['out', 'Uscite'], ['in', 'Entrate'], ['transfer', 'Trasferimenti']].map(([k, l]) => `<button data-mv="ty" data-v="${k}" aria-pressed="${ty === k}">${l}</button>`).join('');
   return `<div class="row" style="gap:8px;margin-top:6px"><input class="in" type="search" placeholder="Cerca per nome, categoria, conto, importo…" value="${esc(S.p.q || '')}" data-search></div>
@@ -685,7 +688,7 @@ function bankResult(a) {
   const P = BANK.parsed; const rows = P.rows; if (!rows.length) return '<div class="alert" style="margin-top:10px">Nel file non ho trovato movimenti.</div>';
   const from = rows.reduce((m, r) => (r.date < m ? r.date : m), rows[0].date), to = rows.reduce((m, r) => (r.date > m ? r.date : m), rows[0].date);
   const appTx = live('tx').filter((t) => (t.accountId === a.id || t.toAccountId === a.id) && t.date >= addDays(from, -3) && t.date <= addDays(to, 3));
-  const signed = (t) => (t.type === 'transfer' ? (t.toAccountId === a.id ? (t.toAmount ?? t.amount) : -t.amount) : (t.type === 'in' ? t.amount : -t.amount));
+  const signed = (t) => (t.type === 'adj' ? t.amount : t.type === 'transfer' ? (t.toAccountId === a.id ? (t.toAmount ?? t.amount) : -t.amount) : (t.type === 'in' ? t.amount : -t.amount));
   const used = new Set();
   for (const r of rows) {
     r.match = null;
@@ -700,6 +703,18 @@ function bankResult(a) {
     const same = rows.filter((r) => !r.match && Math.abs(daysBetween(r.date, t.date)) <= 4 && Math.sign(r.amount) === Math.sign(signed(t)));
     for (let i = 0; i < same.length; i++) for (let j = i + 1; j < same.length; j++) if (Math.abs(same[i].amount + same[j].amount - signed(t)) < 0.005 && !same[i].match && !same[j].match) { same[i].match = same[j].match = t.id; used.add(t.id); }
   }
+  // trasferimenti tra valute diverse registrati con un importo stimato: li riconosco anche se l'importo differisce fino al 5%
+  for (const r of rows) {
+    r.fix = null; if (r.match) continue;
+    let best = null, bd = 9;
+    for (const t of appTx) {
+      if (used.has(t.id) || t.type !== 'transfer') continue; const c1 = acc(t.accountId)?.currency, c2 = acc(t.toAccountId)?.currency; if (c1 === c2) continue;
+      const v = signed(t); if (Math.sign(v) !== Math.sign(r.amount) || Math.abs(v - r.amount) > Math.abs(r.amount) * 0.05) continue;
+      const dd = Math.abs(daysBetween(t.date, r.date)); if (dd <= 4 && dd < bd) { best = t; bd = dd; }
+    }
+    if (best) { r.match = best.id; r.fix = best.id; used.add(best.id); }
+  }
+  const fixes = rows.filter((r) => r.fix);
   const missing = rows.filter((r) => !r.match); const extra = appTx.filter((t) => !used.has(t.id) && t.date >= from && t.date <= to);
   const bal = balances(to)[a.id] || 0; const bankBal = P.endBalance;
   const diff = typeof bankBal === 'number' ? r2(bankBal - bal) : null;
@@ -707,6 +722,7 @@ function bankResult(a) {
   const catSel = (r, i) => `<select class="in" data-bank-cat="${i}" style="padding:6px 8px;font-size:13px"><option value="">Categoria…</option>${opts.filter((c) => c.type === (r.amount < 0 ? 'out' : 'in')).map((c) => `<option value="${c.id}" ${guessCat(r) === c.id ? 'selected' : ''}>${esc(catPath(c.id))}</option>`).join('')}<option value="transfer" ${guessCat(r) === 'transfer' ? 'selected' : ''}>Trasferimento tra miei conti</option></select>`;
   let h = `<div class="grid4" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))"><div class="kpi"><span>Periodo del file</span><span class="num" style="font-size:15px">${dLabel(from)} – ${dLabel(to)}</span></div><div class="kpi"><span>Saldo nell'app al ${dLabel(to)}</span><span class="num">${fmt(bal, a.currency)}</span></div><div class="kpi"><span>Saldo della banca</span><span class="num">${typeof bankBal === 'number' ? fmt(bankBal, a.currency) : '<input class="in" inputmode="decimal" placeholder="Scrivilo qui" data-bank-bal style="padding:6px 8px">'}</span></div>
   <div class="kpi ${diff === 0 ? 'dark' : ''}" style="${diff ? 'background:var(--warn-bg);color:var(--warn)' : ''}"><span>Differenza</span><span class="num">${diff === null ? '—' : fmt(diff, a.currency) + (diff === 0 ? ' · i conti tornano' : '')}</span></div></div>`;
+  if (fixes.length) h += `<div class="section"><span>Importo stimato da correggere (${fixes.length})</span></div><div class="list">${fixes.map((r) => { const t = S.db.tx[r.fix]; return `<div class="item"><span class="t"><span>${esc(t.note || 'Trasferimento')} · ${dLabel(t.date)}</span><span class="s">Nell'app ${fmt(signed(t), a.currency, true)} · in banca ${fmt(r.amount, a.currency, true)}</span></span><button class="btn small" data-action="bank-fix" data-i="${rows.indexOf(r)}">Usa importo banca</button></div>`; }).join('')}</div>`;
   h += `<div class="section"><span>Nel file ma non nell'app (${missing.length})</span>${missing.length ? '<button class="btn small" data-action="bank-add-all">Aggiungi tutti</button>' : ''}</div>`;
   h += missing.length ? `<div class="scroll"><table class="tbl"><thead><tr><th style="width:14%">Data</th><th style="width:38%">Descrizione</th><th class="r" style="width:16%">Importo</th><th style="width:32%">Categoria</th></tr></thead><tbody>${missing.map((r) => { const i = rows.indexOf(r); return `<tr><td class="num">${dLabel(r.date)}</td><td>${esc(r.desc)}</td><td class="r num">${fmt(r.amount, a.currency, true)}</td><td><div class="row" style="gap:6px">${catSel(r, i)}<button class="btn small" data-bank-add="${i}">Aggiungi</button></div></td></tr>`; }).join('')}</tbody></table></div>` : '<div class="card pad small muted">Nessuno: tutto quello che c\'è nel file è già nell\'app.</div>';
   if (missing.length) h += `<div class="small muted" style="margin:6px 2px"><b>Aggiungi</b> apre il modulo completo, già compilato: puoi cambiare nota, etichette, Con Luca e chi ha pagato prima di salvare. <b>Aggiungi tutti</b> li inserisce subito con la categoria scelta; quelli in soles finiscono tra le spese da assegnare con Luca.</div>`;
@@ -902,7 +918,7 @@ function txForm(id, preset = {}) {
         <div class="row small"><span class="muted">Ha pagato</span><span class="wrap"><button class="chip" data-paid="me" aria-pressed="${L.paidBy !== 'luca'}">Io</button><button class="chip" data-paid="luca" aria-pressed="${L.paidBy === 'luca'}">Luca</button></span></div>
         ${lucaTxt ? `<span class="small muted">${lucaTxt}</span>` : ''}</div>` : ''}
       <label class="f">Nota<input class="in" data-fi="note" value="${esc(f.note || '')}" placeholder="Facoltativa"></label>
-      ${f.needsCheck ? `<label class="row card pad" style="justify-content:flex-start;gap:10px"><input type="checkbox" data-fc="needsCheck" checked> <span>Da verificare (togli la spunta quando è giusto)</span></label>` : ''}
+      ${f.needsCheck ? `<label class="row card pad" style="justify-content:flex-start;gap:10px"><input type="checkbox" data-fc="needsCheck" checked> <span>Da verificare (togli la spunta quando è giusto)${f.checkWhy ? `<br><b>${esc(f.checkWhy)}</b>` : ''}</span></label>` : ''}
       <button class="btn primary" data-action="save-tx" style="height:52px">Salva</button>
       ${!F.isNew && f.note ? '<button class="btn ghost" data-action="same-name">Tutti i movimenti con questo nome</button>' : ''}
       ${!F.isNew ? '<button class="btn danger" data-action="del-tx">Elimina movimento</button>' : ''}
@@ -938,7 +954,7 @@ function txForm(id, preset = {}) {
       if (rec.luca) rec.lucaTodo = false;
       rec.eur = r2(toEur(rec.amount, rec.accountId ? acc(rec.accountId).currency : rec.currency || 'EUR', rec.date));
       if (t0 && t0.source === 'mm' && t0.amount === rec.amount && t0.date === rec.date && t0.accountId === rec.accountId) rec.eur = t0.eur;
-      if (!rec.needsCheck) delete rec.needsCheck;
+      if (!rec.needsCheck) { delete rec.needsCheck; delete rec.checkWhy; }
       put('tx', rec); closeSheet(); render(); toast('Salvato');
     } else if (b.dataset.action === 'del-tx') { if (confirm('Eliminare questo movimento?')) { del('tx', f.id); closeSheet(); render(); toast('Eliminato'); } }
     else if (b.dataset.action === 'same-name') { const q = (f.note || '').trim(); closeSheet(); setTimeout(() => go('movimenti', { q, exact: true }), 300); }
@@ -947,7 +963,7 @@ function txForm(id, preset = {}) {
 }
 
 function bulkForm() {
-  const txs = [...S.sel].map((id) => S.db.tx[id]).filter((t) => t && t.type !== 'transfer');
+  const txs = [...S.sel].map((id) => S.db.tx[id]).filter((t) => t && (t.type === 'in' || t.type === 'out'));
   const types = new Set(txs.map((t) => t.type)); const ty = types.size === 1 ? [...types][0] : null;
   const cats = ty ? live('categories').filter((c) => !c.archived && c.type === ty).sort((a, b) => catPath(a.id).localeCompare(catPath(b.id))) : [];
   const accs = live('accounts').filter((a) => !a.archived);
@@ -981,6 +997,43 @@ function bulkForm() {
   };
 }
 
+function adjForm(accId, txId) {
+  const a = acc(accId); const t0 = txId ? S.db.tx[txId] : null;
+  const cur = balances()[a.id] || 0; const base = r2(cur - (t0 ? t0.amount : 0));
+  openSheet(`${head('Correggi saldo · ' + esc(a.name))}
+    <div class="small muted">Scrivi il saldo che vedi nell'app della banca. Aggiungo una <b>correzione</b> per la differenza: cambia il saldo, ma non conta come spesa o entrata nei grafici e nei riepiloghi.</div>
+    <div class="grid2"><label class="f">Saldo nell'app<input class="in num" value="${String(base).replace('.', ',')}" disabled></label><label class="f">Saldo vero (${a.currency})<input class="in num" inputmode="decimal" data-adj="bal" value="${t0 ? String(r2(base + t0.amount)).replace('.', ',') : ''}"></label></div>
+    <div class="grid2"><label class="f">Data<input class="in" type="date" data-adj="date" value="${t0 ? t0.date : today()}"></label><label class="f">Nota<input class="in" data-adj="note" value="${esc(t0?.note || '')}" placeholder="es. interessi, arrotondamenti"></label></div>
+    <div class="kpi" data-adj-diff><span>Correzione</span><span class="num">—</span></div>
+    <div class="small muted">Prima di correggere una differenza grande, cerca il movimento che manca o è sbagliato: la correzione serve per le piccole differenze o per quelle che non trovi.</div>
+    <button class="btn primary" data-action="save-adj">Salva</button>${t0 ? '<button class="btn ghost danger" data-action="del-adj">Elimina correzione</button>' : ''}`, (sh) => {
+    const upd = () => { const v = parseNum(sh.querySelector('[data-adj="bal"]').value); sh.querySelector('[data-adj-diff] .num').textContent = isNaN(v) ? '—' : fmt(r2(v - base), a.currency, true); };
+    sh.querySelector('[data-adj="bal"]').oninput = upd; upd();
+  });
+  $('#sheet').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.action === 'close') return closeSheet();
+    if (b.dataset.action === 'del-adj') { if (!confirm('Eliminare la correzione?')) return; del('tx', txId); closeSheet(); render(); return toast('Correzione eliminata'); }
+    if (b.dataset.action === 'save-adj') {
+      const sh = $('#sheet'); const v = parseNum(sh.querySelector('[data-adj="bal"]').value); if (isNaN(v)) return toast('Scrivi il saldo vero');
+      const diff = r2(v - base); if (!diff && !t0) { closeSheet(); return toast('Il saldo era già giusto'); }
+      const t = t0 ? { ...t0 } : { id: uid('t'), type: 'adj', accountId: a.id, source: 'app' };
+      t.amount = diff; t.date = sh.querySelector('[data-adj="date"]').value || today(); t.note = sh.querySelector('[data-adj="note"]').value.trim();
+      put('tx', t); closeSheet(); render(); toast('Saldo corretto');
+    }
+  };
+}
+function scanTransfers() {
+  // trasferimenti tra valute diverse con lo stesso numero da tutte e due le parti (errore delle versioni precedenti)
+  let n = 0;
+  for (const t of live('tx')) {
+    if (t.type !== 'transfer' || t.scan17) continue; t.scan17 = true;
+    const c1 = acc(t.accountId)?.currency, c2 = acc(t.toAccountId)?.currency;
+    if (c1 && c2 && c1 !== c2 && Math.abs(t.amount - (t.toAmount ?? t.amount)) < 0.005) { t.needsCheck = true; t.checkWhy = `Stesso importo in ${c1} e in ${c2}: probabilmente uno dei due conti è sbagliato.`; t.updatedAt = now(); n++; }
+  }
+  if (n) save();
+  return n;
+}
 function accountForm(id) {
   const a0 = id ? S.db.accounts[id] : null;
   const f = a0 ? { ...a0 } : { id: uid('a'), name: '', group: 'bank', currency: 'EUR', parentId: null, archived: false, opening: 0, order: 99 };
@@ -1062,7 +1115,7 @@ document.addEventListener('click', async (e) => {
     else if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id);
     S.lastSel = id; const y = window.scrollY; render(); window.scrollTo(0, y); return;
   }
-  if (d.edit) return txForm(d.edit);
+  if (d.edit) return S.db.tx[d.edit]?.type === 'adj' ? adjForm(S.db.tx[d.edit].accountId, d.edit) : txForm(d.edit);
   if (d.day) { S.p = { ...S.p, d: +d.day }; return render(); }
   if (d.grTy) { S.p = { ...S.p, ty: d.grTy }; return render(); }
   if (d.mv) { S.p = { ...S.p, [d.mv]: d.v }; return render(); }
@@ -1075,6 +1128,7 @@ document.addEventListener('click', async (e) => {
   switch (d.action) {
     case 'new': return txForm(null, d.paidby ? { paidBy: d.paidby } : {});
     case 'new-day': return txForm(null, { date: d.date });
+    case 'new-acc': return txForm(null, { accountId: d.id });
     case 'sel-on': S.selMode = true; S.sel.clear(); return render();
     case 'sel-off': S.selMode = false; S.sel.clear(); return render();
     case 'sel-all': (S.visible || []).forEach((id) => S.sel.add(id)); return render();
@@ -1091,6 +1145,8 @@ document.addEventListener('click', async (e) => {
     case 'show-check': return go('movimenti', { check: 1 });
     case 'edit-account': return accountForm(d.id);
     case 'repay': return txForm(null, { type: 'transfer', toAccountId: d.id, accountId: live('accounts').find((a) => a.group === 'bank' && !a.archived)?.id, note: 'Restituzione ' + (acc(d.id)?.name.replace('Prestito ', '') || '') });
+    case 'adj': return adjForm(d.id);
+    case 'bank-fix': { const r = BANK.parsed.rows[+d.i]; const t = S.db.tx[r.fix]; const a = acc(BANK.accountId); if (!t) return; if (t.toAccountId === a.id) t.toAmount = Math.abs(r.amount); else t.amount = Math.abs(r.amount); t.bankRef = r.ref; delete t.needsCheck; delete t.checkWhy; if (t.note) t.note = t.note.replace(/\s*\((soles|sterline) stimat[ie]\)/i, ''); put('tx', t); render(); return toast('Importo corretto'); }
     case 'edit-rec': return recForm(d.id);
     case 'cats': return catsForm();
     case 'labels': { const v = prompt('Etichette separate da virgola', (S.db.settings.labels || []).join(', ')); if (v === null) return; S.db.settings.labels = v.split(',').map((s) => s.trim()).filter(Boolean); S.db.settings.updatedAt = now(); save(); return render(); }
@@ -1149,11 +1205,21 @@ function bankTarget(r, a) {
   const warda = live('accounts').find((x) => /warda/i.test(x.name) && x.id !== a.id);
   if (/WARDA/i.test(r.desc) && warda) return warda.id;
   if (/RETIRO|CAJERO|ATM|PRELIEVO/i.test(r.desc)) { const cash = live('accounts').find((x) => x.group === 'cash' && x.currency === a.currency && !x.archived); if (cash) return cash.id; }
-  return live('accounts').find((x) => x.id !== a.id && x.group === 'bank' && !x.archived)?.id || null;
+  // se la descrizione nomina un'altra banca uso quella; altrimenti solo una banca nella stessa valuta, se no la scegli tu
+  const banks = live('accounts').filter((x) => x.id !== a.id && x.group === 'bank' && !x.archived);
+  const named = banks.find((x) => { const n = x.name.toUpperCase(); const d = r.desc.toUpperCase(); return d.includes(n) || (n.includes('IRELAND') && /\bBOI\b|BANK OF IRELAND/.test(d)) || (n.includes('AGRICOLE') && /AGRICOLE/.test(d)); });
+  if (named) return named.id;
+  return banks.find((x) => x.currency === a.currency)?.id || null;
 }
 function bankPreset(r, a, c) {
   const base = { id: 'k-' + r.ref, date: r.date, note: r.desc, bankDesc: r.desc, bankRef: r.ref, labels: [], source: 'banca' };
-  if (c === 'transfer') { const out = r.amount < 0; const other = bankTarget(r, a); return { ...base, type: 'transfer', amount: Math.abs(r.amount), toAmount: Math.abs(r.amount), accountId: out ? a.id : other, toAccountId: out ? other : a.id, categoryId: null, luca: null }; }
+  if (c === 'transfer') {
+    const out = r.amount < 0; const other = bankTarget(r, a); const v = Math.abs(r.amount);
+    const oc = other ? acc(other).currency : a.currency; const conv = r2(v * lastRate(oc) / lastRate(a.currency)); // importo stimato nell'altra valuta
+    const t = { ...base, type: 'transfer', accountId: out ? a.id : other, toAccountId: out ? other : a.id, amount: out ? v : (oc === a.currency ? v : conv), toAmount: out ? (oc === a.currency ? v : conv) : v, categoryId: null, luca: null };
+    if (oc !== a.currency) { t.needsCheck = true; t.checkWhy = `Importo in ${oc} stimato col cambio: scrivi quello vero.`; }
+    return t;
+  }
   return { ...base, type: r.amount < 0 ? 'out' : 'in', amount: Math.abs(r.amount), accountId: a.id, categoryId: c || null, luca: r.amount < 0 ? { mode: 'none', paidBy: 'me' } : null };
 }
 function bankAdd(idxs) {
@@ -1209,7 +1275,7 @@ async function start() {
   const hash = location.hash.slice(1);
   S.view = fresh ? 'benvenuta' : (VIEWS[hash] && !['conto', 'categoria', 'benvenuta'].includes(hash) ? hash : 'conti');
   history.replaceState({ view: S.view, p: {} }, '', '#' + S.view);
-  processRecurring(); render();
+  processRecurring(); scanTransfers(); render();
   refreshRates().then(() => render());
   if (tokenValid()) sync(false);
   window.addEventListener('online', () => { renderTop(); refreshRates(); if (tokenValid()) sync(false); });
