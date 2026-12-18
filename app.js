@@ -1,6 +1,6 @@
 'use strict';
 /* I miei conti — app personale, dati sul dispositivo + sincronizzazione con il proprio Google Drive. */
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const COLLS = ['accounts', 'categories', 'tx', 'recurring'];
 const GROUPS = [['bank', 'Banche'], ['cash', 'Contanti'], ['savings', 'Risparmi e investimenti'], ['loan', 'Prestiti da restituire'], ['other', 'Altri conti']];
 const SYM = { EUR: '€', PEN: 'S/', GBP: '£', USD: '$', AUD: 'A$', MXN: 'MX$', CLP: 'CLP' };
@@ -331,7 +331,7 @@ function rowOpen(t) {
 const selBox = (t) => (S.selMode ? `<span class="cbox" aria-hidden="true">${S.sel.has(t.id) ? '✓' : ''}</span>` : '');
 const okMark = (t) => (t.ok ? '<span class="okmark" title="Controllato">✓ controllato</span> ' : '');
 function selBar() {
-  if (!S.selMode) return `<button class="btn small ghost only-desktop" data-action="sel-on">Seleziona</button>`;
+  if (!S.selMode) return `<button class="btn small ghost" data-action="sel-on">Seleziona</button>`;
   const ids = [...S.sel]; const txs = ids.map((id) => S.db.tx[id]).filter(Boolean);
   const tot = {}; for (const t of txs) { if (t.type === 'transfer') continue; const c = curOf(t); tot[c] = (tot[c] || 0) + (t.type === 'in' ? t.amount : -t.amount); }
   return `<div class="selbar"><strong>${ids.length} selezionati</strong><span class="num small">${Object.entries(tot).map(([c, v]) => fmt(v, c, true)).join(' · ')}</span>
