@@ -1,6 +1,6 @@
 'use strict';
 /* I miei conti — app personale, dati sul dispositivo + sincronizzazione con il proprio Google Drive. */
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const COLLS = ['accounts', 'categories', 'tx', 'recurring'];
 const GROUPS = [['bank', 'Banche'], ['cash', 'Contanti'], ['savings', 'Risparmi e investimenti'], ['loan', 'Prestiti da restituire'], ['other', 'Altri conti']];
 const SYM = { EUR: '€', PEN: 'S/', GBP: '£', USD: '$', AUD: 'A$', MXN: 'MX$', CLP: 'CLP' };
@@ -318,7 +318,7 @@ function render() {
   if (!S.sheet) { try { history.replaceState({ view: S.view, p: S.p }, '', '#' + S.view); } catch (_) {} }
   const v = VIEWS[S.view] || VIEWS.conti;
   $('#view').innerHTML = v();
-  $('#fab').hidden = ['impostazioni', 'benvenuta', 'controllo'].includes(S.view);
+  $('#fab').hidden = S.view !== 'conti';
   after[S.view]?.();
 }
 const after = {};
@@ -500,7 +500,7 @@ VIEWS.calendario = () => {
   <div class="grid4" style="grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;margin:6px 0 10px"><div><div class="small muted">Entrate</div><div class="num pos" style="font-weight:650">${fmt(ms.inc)}</div></div><div><div class="small muted">Uscite</div><div class="num" style="font-weight:650">${fmt(ms.out)}</div></div><div><div class="small muted">Differenza</div><div class="num" style="font-weight:650">${fmt(ms.inc - ms.out, 'EUR', true)}</div></div></div>
   <div class="card" style="padding:10px 8px"><div class="cal">${cells}</div></div>
   <div class="small muted" style="margin:6px 2px">Importi del calendario in euro, arrotondati.</div>
-  ${sel ? `<div class="section"><span>${sel} ${MONTHS[mo - 1]}</span></div><div class="list">${dayTx.map((t) => txRow(t)).join('') || '<div class="empty">Nessun movimento</div>'}</div>` : ''}`;
+  ${sel ? `<div class="section"><span>${sel} ${MONTHS[mo - 1]}</span><button class="btn small" data-action="new-day" data-date="${m}-${pad(sel)}">+ Aggiungi</button></div><div class="list">${dayTx.map((t) => txRow(t)).join('') || '<div class="empty">Nessun movimento</div>'}</div>` : ''}`;
 };
 
 function periodFilter(p) {
@@ -1074,6 +1074,7 @@ document.addEventListener('click', async (e) => {
   if (d.bankAdd !== undefined && el.hasAttribute('data-bank-add')) return bankAdd([+d.bankAdd]);
   switch (d.action) {
     case 'new': return txForm(null, d.paidby ? { paidBy: d.paidby } : {});
+    case 'new-day': return txForm(null, { date: d.date });
     case 'sel-on': S.selMode = true; S.sel.clear(); return render();
     case 'sel-off': S.selMode = false; S.sel.clear(); return render();
     case 'sel-all': (S.visible || []).forEach((id) => S.sel.add(id)); return render();
