@@ -1,6 +1,6 @@
 'use strict';
 /* I miei conti — app personale, dati sul dispositivo + sincronizzazione con il proprio Google Drive. */
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const COLLS = ['accounts', 'categories', 'tx', 'recurring'];
 const GROUPS = [['bank', 'Banche'], ['cash', 'Contanti'], ['savings', 'Risparmi e investimenti'], ['loan', 'Prestiti da restituire'], ['other', 'Altri conti']];
 const SYM = { EUR: '€', PEN: 'S/', GBP: '£', USD: '$', AUD: 'A$', MXN: 'MX$', CLP: 'CLP' };
@@ -8,7 +8,7 @@ const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'l
 const MSHORT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
 const SHARED_HINT = new Set(['Cibo', 'Trasporti', 'Vita sociale', 'Casa']);
 
-const S = { db: null, view: 'conti', p: {}, sheet: null, token: null, tokenExp: 0, syncing: false, lastSync: null, syncErr: null, dirty: false };
+const S = { db: null, view: 'conti', p: {}, sel: new Set(), selMode: false, visible: [], lastSel: null, sheet: null, token: null, tokenExp: 0, syncing: false, lastSync: null, syncErr: null, dirty: false };
 
 /* ---------------- utilità ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -285,7 +285,7 @@ function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(() => 
 /* ---------------- navigazione ---------------- */
 const NAV = [['conti', 'Conti', 'home'], ['calendario', 'Calendario', 'cal'], ['riepiloghi', 'Riepiloghi', 'list'], ['grafici', 'Grafici', 'chart']];
 const SIDE_EXTRA = [['luca', 'Conti con Luca', 'luca'], ['controllo', 'Controllo banca', 'bank'], ['ricorrenti', 'Ricorrenti', 'repeat'], ['movimenti', 'Tutti i movimenti', 'search'], ['impostazioni', 'Impostazioni', 'gear']];
-function go(view, p = {}) { S.view = view; S.p = p; history.pushState({ view, p }, '', '#' + view); render(); window.scrollTo(0, 0); }
+function go(view, p = {}) { if (view !== S.view) { S.selMode = false; S.sel.clear(); } S.view = view; S.p = p; history.pushState({ view, p }, '', '#' + view); render(); window.scrollTo(0, 0); }
 window.addEventListener('popstate', (e) => { if (S.sheet) { closeSheet(false); return; } const st = e.state || { view: 'conti', p: {} }; S.view = st.view; S.p = st.p || {}; render(); });
 function renderNav() {
   const mk = ([v, l, i]) => `<button data-go="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${svg(i)}<span>${l}</span></button>`;
@@ -312,6 +312,8 @@ function renderTop() {
 function render() {
   if (!S.db) return;
   renderNav(); renderTop();
+  // la ricerca e i filtri restano anche dopo aver aperto e chiuso un movimento
+  if (!S.sheet) { try { history.replaceState({ view: S.view, p: S.p }, '', '#' + S.view); } catch (_) {} }
   const v = VIEWS[S.view] || VIEWS.conti;
   $('#view').innerHTML = v();
   $('#fab').hidden = ['impostazioni', 'benvenuta', 'controllo'].includes(S.view);
@@ -321,6 +323,23 @@ const after = {};
 
 /* ---------------- viste ---------------- */
 const VIEWS = {};
+function rowOpen(t) {
+  if (!S.selMode) return `class="item${t.ok ? ' okrow' : ''}" data-edit="${t.id}"`;
+  const on = S.sel.has(t.id);
+  return `class="item${on ? ' selected' : ''}${t.ok ? ' okrow' : ''}" data-sel="${t.id}" aria-pressed="${on}"`;
+}
+const selBox = (t) => (S.selMode ? `<span class="cbox" aria-hidden="true">${S.sel.has(t.id) ? '✓' : ''}</span>` : '');
+const okMark = (t) => (t.ok ? '<span class="okmark" title="Controllato">✓ controllato</span> ' : '');
+function selBar() {
+  if (!S.selMode) return `<button class="btn small ghost only-desktop" data-action="sel-on">Seleziona</button>`;
+  const ids = [...S.sel]; const txs = ids.map((id) => S.db.tx[id]).filter(Boolean);
+  const tot = {}; for (const t of txs) { if (t.type === 'transfer') continue; const c = curOf(t); tot[c] = (tot[c] || 0) + (t.type === 'in' ? t.amount : -t.amount); }
+  return `<div class="selbar"><strong>${ids.length} selezionati</strong><span class="num small">${Object.entries(tot).map(([c, v]) => fmt(v, c, true)).join(' · ')}</span>
+    <span class="wrap"><button class="btn small ghost" data-action="sel-all">Tutti</button><button class="btn small ghost" data-action="sel-none">Nessuno</button>
+    <button class="btn small" data-action="sel-ok" ${ids.length ? '' : 'disabled'}>Segna controllati</button><button class="btn small" data-action="sel-edit" ${ids.length ? '' : 'disabled'}>Modifica insieme</button>
+    <button class="btn small danger" data-action="sel-del" ${ids.length ? '' : 'disabled'}>Elimina</button><button class="btn small ghost" data-action="sel-off">Fine</button></span></div>`;
+}
+
 function txRow(t, showAcc = true) {
   const cur = curOf(t);
   let title, sub, val, cls = '';
@@ -333,7 +352,7 @@ function txRow(t, showAcc = true) {
     sub = `${dLabel(t.date)}${showAcc ? ' · ' + accName : ''}${t.labels?.length ? ' · ' + t.labels.join(', ') : ''}${t.luca && t.luca.mode !== 'none' ? ' · con Luca' : ''}`;
     val = t.type === 'in' ? fmt(t.amount, cur, true) : fmt(-t.amount, cur); if (t.type === 'in') cls = 'pos';
   }
-  return `<button class="item" data-edit="${t.id}"><span class="t"><span>${esc(title)}</span><span class="s">${esc(sub)}</span></span><span class="v num ${cls}">${val}</span></button>`;
+  return `<button ${rowOpen(t)}>${selBox(t)}<span class="t"><span>${esc(title)}</span><span class="s">${okMark(t)}${esc(sub)}</span></span><span class="v num ${cls}">${val}</span></button>`;
 }
 function monthSums(month) {
   let inc = 0, out = 0;
@@ -396,8 +415,8 @@ VIEWS.conto = () => {
   const shown = rows.slice(-lim).reverse();
   return `<div class="kpi dark" style="margin-top:6px"><span>Saldo</span><span class="num" style="font-size:28px">${fmt(run, a.currency)}</span><span class="s small">${esc(GROUPS.find((g) => g[0] === a.group)?.[1] || '')}${a.parentId ? ' · dentro ' + esc(acc(a.parentId)?.name || '') : ''}</span></div>
   <div class="wrap" style="margin-top:10px"><button class="btn small ghost" data-action="edit-account" data-id="${a.id}">Modifica conto</button>${a.group === 'loan' ? `<button class="btn small" data-action="repay" data-id="${a.id}">Registra una restituzione</button>` : ''}</div>
-  <div class="section"><span>Movimenti</span><span class="num">${rows.length}</span></div>
-  <div class="list">${shown.map(([t, amt, r]) => `<button class="item" data-edit="${t.id}"><span class="t"><span>${esc(t.type === 'transfer' ? (t.note || 'Trasferimento') + (t.toAccountId === a.id ? ' da ' + (acc(t.accountId)?.name || '') : ' a ' + (acc(t.toAccountId)?.name || '')) : (t.categoryId ? catPath(t.categoryId) : 'Da classificare') + (t.note ? ' · ' + t.note : ''))}</span><span class="s">${dLabel(t.date)} · saldo ${fmt(r, a.currency)}</span></span><span class="v num ${amt > 0 ? 'pos' : ''}">${fmt(amt, a.currency, true)}</span></button>`).join('') || '<div class="empty">Nessun movimento</div>'}</div>
+  <div class="section"><span>Movimenti</span><span class="row" style="gap:8px;text-transform:none;letter-spacing:0"><span class="num">${rows.length}</span>${S.selMode ? '' : selBar()}</span></div>${S.selMode ? selBar() : ''}
+  <div class="list">${(S.visible = shown.map(([t]) => t.id), '')}${shown.map(([t, amt, r]) => `<button ${rowOpen(t)}>${selBox(t)}<span class="t"><span>${esc(t.type === 'transfer' ? (t.note || 'Trasferimento') + (t.toAccountId === a.id ? ' da ' + (acc(t.accountId)?.name || '') : ' a ' + (acc(t.toAccountId)?.name || '')) : (t.categoryId ? catPath(t.categoryId) : 'Da classificare') + (t.note ? ' · ' + t.note : ''))}</span><span class="s">${okMark(t)}${dLabel(t.date)} · saldo ${fmt(r, a.currency)}</span></span><span class="v num ${amt > 0 ? 'pos' : ''}">${fmt(amt, a.currency, true)}</span></button>`).join('') || '<div class="empty">Nessun movimento</div>'}</div>
   ${rows.length > lim ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-go="conto" data-id="${a.id}" data-all="1">Mostra tutti (${rows.length})</button>` : ''}`;
 };
 
@@ -417,7 +436,7 @@ VIEWS.movimenti = () => {
   ${q ? `<label class="row small muted" style="justify-content:flex-start;gap:8px;margin:8px 2px"><input type="checkbox" data-mv-exact ${exact ? 'checked' : ''}> Solo con questo nome esatto</label>` : ''}
   ${S.p.check ? '<div class="alert" style="margin-top:10px">Movimenti da verificare: aprili, correggi importo o categoria e togli la spunta "da verificare".</div>' : ''}
   ${q || ty !== 'all' ? `<div class="grid2" style="margin-top:10px"><div class="kpi"><span>Uscite trovate</span><span class="num" style="font-size:16px">${line(tot.out)}</span></div><div class="kpi"><span>Entrate trovate</span><span class="num pos" style="font-size:16px">${line(tot.in)}</span></div></div>` : ''}
-  <div class="section"><span>${txs.length} movimenti</span></div><div class="list">${txs.slice(0, 300).map((t) => txRow(t)).join('') || '<div class="empty">Nessun risultato</div>'}</div>${txs.length > 300 ? '<div class="empty small">Mostro i primi 300: affina la ricerca</div>' : ''}`;
+  <div class="section"><span>${txs.length} movimenti</span>${S.selMode ? '' : selBar()}</div>${S.selMode ? selBar() : ''}${(S.visible = txs.slice(0, 300).map((t) => t.id), '')}<div class="list">${txs.slice(0, 300).map((t) => txRow(t)).join('') || '<div class="empty">Nessun risultato</div>'}</div>${txs.length > 300 ? '<div class="empty small">Mostro i primi 300: affina la ricerca</div>' : ''}`;
 };
 
 VIEWS.calendario = () => {
@@ -450,6 +469,7 @@ VIEWS.riepiloghi = () => {
   const p = S.p; const dim = p.dim || 'Casa'; const per = p.per || 'sempre';
   const labels = S.db.settings.labels || [];
   const pf = periodFilter({ ...p, per });
+  if (dim === 'luca') return riepLuca(p, per, pf, labels);
   let txs = live('tx').filter((t) => t.type === 'out' && pf.f(t));
   let title;
   if (labels.includes(dim)) { txs = txs.filter((t) => t.labels?.includes(dim)); title = `Totale speso · ${dim}`; }
@@ -487,6 +507,33 @@ VIEWS.riepiloghi = () => {
   <div class="section"><span>In cosa</span><span class="wrap" style="text-transform:none;letter-spacing:0"><button class="chip" data-rp="by" data-v="cat" aria-pressed="${by === 'cat'}">Per categoria</button><button class="chip" data-rp="by" data-v="note" aria-pressed="${by === 'note'}">Per nota</button></span></div>${body}${open}
   <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn small ghost" data-action="export-rp">Esporta CSV</button></div>`;
 };
+
+function rpHeader(p, dim, per, pf, labels) {
+  const chips = [...labels.map((l) => [l, l]), ['luca', 'Con Luca'], ['cat', 'Per categoria']].map(([k, l]) => `<button class="chip" data-rp="dim" data-v="${k}" aria-pressed="${dim === k}">${esc(l)}</button>`).join('');
+  const seg = [['sempre', 'Da sempre'], ['anno', 'Anno'], ['mese', 'Mese']].map(([k, l]) => `<button data-rp="per" data-v="${k}" aria-pressed="${per === k}">${l}</button>`).join('');
+  const nav = pf.prev ? `<div class="row" style="margin-top:6px"><button class="iconbtn" data-rp-nav="prev" aria-label="Periodo precedente">${svg('back')}</button><strong>${esc(pf.label)}</strong><button class="iconbtn" data-rp-nav="next" aria-label="Periodo successivo">${svg('next')}</button></div>` : '';
+  return `<div class="wrap" style="margin-top:4px">${chips}</div><div class="seg" style="margin-top:10px">${seg}</div>${nav}`;
+}
+function riepLuca(p, per, pf, labels) {
+  const op = S.db.settings.lucaOpening || { date: '', amount: 0 };
+  const g = {}; let tot = 0;
+  const add = (k, e, id) => { g[k] = g[k] || { e: 0, n: 0, ids: [] }; g[k].e += e; g[k].n++; if (id) g[k].ids.push(id); tot += e; };
+  for (const t of live('tx')) {
+    if (!pf.f(t)) continue; const e = lucaEffect(t); if (!e) continue;
+    const k = t.lucaRepay ? 'Rimborsi di Luca' : t.luca?.paidBy === 'luca' ? 'Spese pagate da Luca (la tua parte)' : catPath(t.categoryId);
+    add(k, e, t.id);
+  }
+  const inPeriod = op.date && pf.f({ date: op.date });
+  if (per === 'sempre' || inPeriod) add(`Saldo di partenza al ${dLabel(op.date)}`, op.amount, null);
+  const rows = Object.entries(g).sort((a, b) => b[1].e - a[1].e);
+  const title = per === 'sempre' ? 'Luca ti deve, in totale' : `Quanto si è aggiunto · ${pf.label}`;
+  const open = p.open && g[p.open] && g[p.open].ids.length ? `<div class="section"><span>${esc(p.open)}</span><button class="btn small ghost" data-rp-open="">Chiudi</button></div><div class="list">${g[p.open].ids.map((id) => S.db.tx[id]).sort((a, b) => b.date.localeCompare(a.date)).map((t) => txRow(t)).join('')}</div>` : '';
+  return `${rpHeader(p, 'luca', per, pf, labels)}
+  <div class="kpi dark" style="margin-top:10px"><span>${esc(title)}</span><span class="num" style="font-size:26px">${fmt(tot)}</span><span class="s small">La sua parte di ogni spesa divisa, al cambio medio del mese, meno i rimborsi.</span></div>
+  <div class="section"><span>In cosa</span><span class="num">${rows.length} voci</span></div>
+  <div class="list">${rows.map(([k, v]) => `<button class="item" data-rp-open="${esc(k)}"><span class="t"><span>${esc(k)}</span><span class="s">${v.ids.length ? v.n + ' movimenti' : 'dal foglio Excel'}</span></span><span class="v num">${fmt(v.e)}</span></button>`).join('') || '<div class="empty">Niente in questo periodo</div>'}</div>${open}
+  <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn small ghost" data-go="luca">Apri Conti con Luca</button></div>`;
+}
 
 VIEWS.grafici = () => {
   const m = S.p.m || ym(today()); const [y, mo] = m.split('-').map(Number); const ty = S.p.ty || 'out';
@@ -852,6 +899,41 @@ function txForm(id, preset = {}) {
   };
 }
 
+function bulkForm() {
+  const txs = [...S.sel].map((id) => S.db.tx[id]).filter((t) => t && t.type !== 'transfer');
+  const types = new Set(txs.map((t) => t.type)); const ty = types.size === 1 ? [...types][0] : null;
+  const cats = ty ? live('categories').filter((c) => !c.archived && c.type === ty).sort((a, b) => catPath(a.id).localeCompare(catPath(b.id))) : [];
+  const accs = live('accounts').filter((a) => !a.archived);
+  const labels = S.db.settings.labels || [];
+  openSheet(`${head(`Modifica ${txs.length} movimenti`)}
+    <div class="small muted">Cambia solo i campi che scegli: gli altri restano come sono. I trasferimenti selezionati non vengono toccati.</div>
+    ${ty ? `<label class="f">Categoria<select class="in" data-b="cat"><option value="">Non cambiare</option>${cats.map((c) => `<option value="${c.id}">${esc(catPath(c.id))}</option>`).join('')}</select></label>` : '<div class="alert">Hai selezionato sia entrate che uscite: la categoria si può cambiare solo se sono tutte dello stesso tipo.</div>'}
+    <label class="f">Conto<select class="in" data-b="acc"><option value="">Non cambiare</option>${accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${a.currency})</option>`).join('')}</select></label>
+    <div class="section" style="margin:4px 2px 0"><span>Etichette</span></div>
+    ${labels.map((l) => `<label class="f" style="flex-direction:row;align-items:center;justify-content:space-between;color:var(--ink);font-size:14px">${esc(l)}<select class="in" data-bl="${esc(l)}" style="width:auto"><option value="">Non cambiare</option><option value="add">Aggiungi</option><option value="rem">Togli</option></select></label>`).join('')}
+    ${ty === 'out' ? `<label class="f">Con Luca<select class="in" data-b="luca"><option value="">Non cambiare</option><option value="none">Solo mia</option><option value="half">Metà</option><option value="his">Tutta sua</option></select></label>` : ''}
+    <label class="f">Controllo<select class="in" data-b="ok"><option value="">Non cambiare</option><option value="1">Segna come controllati</option><option value="0">Togli il segno</option></select></label>
+    <button class="btn primary" data-action="bulk-save">Applica a ${txs.length} movimenti</button>`);
+  $('#sheet').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.action === 'close') return closeSheet();
+    if (b.dataset.action !== 'bulk-save') return;
+    const v = {}; $('#sheet').querySelectorAll('[data-b]').forEach((el) => (v[el.dataset.b] = el.value));
+    const lv = {}; $('#sheet').querySelectorAll('[data-bl]').forEach((el) => (lv[el.dataset.bl] = el.value));
+    for (const t of txs) {
+      if (v.cat) t.categoryId = v.cat;
+      if (v.acc && acc(v.acc)?.currency === curOf(t)) t.accountId = v.acc;
+      t.labels = t.labels || [];
+      for (const [l, a] of Object.entries(lv)) { if (a === 'add' && !t.labels.includes(l)) t.labels.push(l); if (a === 'rem') t.labels = t.labels.filter((x) => x !== l); }
+      if (v.luca && t.type === 'out') { t.luca = { mode: v.luca, paidBy: t.luca?.paidBy || 'me' }; t.lucaTodo = false; }
+      if (v.ok) t.ok = v.ok === '1';
+      if (v.cat || v.acc) t.needsCheck = t.needsCheck && !v.cat ? t.needsCheck : false;
+      t.updatedAt = now();
+    }
+    save(); closeSheet(); S.sel.clear(); render(); toast('Modifiche applicate');
+  };
+}
+
 function accountForm(id) {
   const a0 = id ? S.db.accounts[id] : null;
   const f = a0 ? { ...a0 } : { id: uid('a'), name: '', group: 'bank', currency: 'EUR', parentId: null, archived: false, opening: 0, order: 99 };
@@ -922,10 +1004,16 @@ function catsForm() {
 /* ---------------- eventi ---------------- */
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#sheet')) return;
-  const el = e.target.closest('[data-go],[data-action],[data-edit],[data-day],[data-rp],[data-rp-open],[data-rp-nav],[data-luca],[data-bank-add],[data-gr-ty],[data-mv],[data-cm]');
+  const el = e.target.closest('[data-sel],[data-go],[data-action],[data-edit],[data-day],[data-rp],[data-rp-open],[data-rp-nav],[data-luca],[data-bank-add],[data-gr-ty],[data-mv],[data-cm]');
   if (!el) return;
   const d = el.dataset;
   if (d.go) { const p = {}; if (d.id) p.id = d.id; if (d.m) p.m = d.m; if (d.y) p.y = d.y; if (d.ty) p.ty = d.ty; if (d.all) p.all = 1; return go(d.go, p); }
+  if (d.sel) {
+    const id = d.sel; const vis = S.visible || [];
+    if (e.shiftKey && S.lastSel && vis.includes(S.lastSel)) { const [a, b] = [vis.indexOf(S.lastSel), vis.indexOf(id)].sort((x, y) => x - y); vis.slice(a, b + 1).forEach((x) => S.sel.add(x)); }
+    else if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id);
+    S.lastSel = id; const y = window.scrollY; render(); window.scrollTo(0, y); return;
+  }
   if (d.edit) return txForm(d.edit);
   if (d.day) { S.p = { ...S.p, d: +d.day }; return render(); }
   if (d.grTy) { S.p = { ...S.p, ty: d.grTy }; return render(); }
@@ -938,6 +1026,13 @@ document.addEventListener('click', async (e) => {
   if (d.bankAdd !== undefined && el.hasAttribute('data-bank-add')) return bankAdd([+d.bankAdd]);
   switch (d.action) {
     case 'new': return txForm(null, d.paidby ? { paidBy: d.paidby } : {});
+    case 'sel-on': S.selMode = true; S.sel.clear(); return render();
+    case 'sel-off': S.selMode = false; S.sel.clear(); return render();
+    case 'sel-all': (S.visible || []).forEach((id) => S.sel.add(id)); return render();
+    case 'sel-none': S.sel.clear(); return render();
+    case 'sel-ok': { const txs = [...S.sel].map((id) => S.db.tx[id]); const all = txs.every((t) => t.ok); for (const t of txs) { t.ok = !all; t.updatedAt = now(); } save(); toast(all ? 'Tolto il segno di controllo' : 'Segnati come controllati'); return render(); }
+    case 'sel-del': { const n = S.sel.size; if (!confirm(`Eliminare ${n} movimenti? Non si può annullare.`)) return; for (const id of S.sel) del('tx', id); S.sel.clear(); toast(`Eliminati ${n} movimenti`); return render(); }
+    case 'sel-edit': return bulkForm();
     case 'back': return history.back();
     case 'sync': return sync(true);
     case 'start-empty': localStorage.setItem('started', '1'); return go('conti');
