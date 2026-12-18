@@ -30,7 +30,8 @@ a{color:var(--acc)}
   .side{display:flex;flex-direction:column;gap:8px;width:230px;flex:none;padding:20px 12px;position:sticky;top:0;height:100vh;border-right:1px solid var(--line2);background:var(--card)}
   .brand{font-weight:700;font-size:18px;padding:4px 12px 12px}
   .sidenav{display:flex;flex-direction:column;gap:2px}
-  .sidenav button{flex-direction:row;justify-content:flex-start;gap:12px;font-size:15px;padding:11px 12px;border-radius:10px;color:var(--ink2)}
+  .sidenav button{flex-direction:row;justify-content:flex-start;text-align:left;gap:12px;font-size:15px;padding:11px 12px;border-radius:10px;color:var(--ink2)}
+  .sidenav button svg{flex:none}
   .sidenav button[aria-current="page"]{background:var(--acc-l)}
   .main{flex:1;max-width:1180px;padding:0 32px 60px}
   .bottomnav{display:none}

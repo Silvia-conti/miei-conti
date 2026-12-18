@@ -1,6 +1,6 @@
 'use strict';
 /* I miei conti — app personale, dati sul dispositivo + sincronizzazione con il proprio Google Drive. */
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const COLLS = ['accounts', 'categories', 'tx', 'recurring'];
 const GROUPS = [['bank', 'Banche'], ['cash', 'Contanti'], ['savings', 'Risparmi e investimenti'], ['loan', 'Prestiti da restituire'], ['other', 'Altri conti']];
 const SYM = { EUR: '€', PEN: 'S/', GBP: '£', USD: '$', AUD: 'A$', MXN: 'MX$', CLP: 'CLP' };
@@ -292,7 +292,7 @@ function renderNav() {
   const cur = (v) => S.view === v || (v === 'menu' && SUB.includes(S.view) && window.innerWidth < 900);
   const mk = ([v, l, i]) => `<button data-go="${v}" ${cur(v) ? 'aria-current="page"' : ''}>${svg(i)}<span>${l}</span></button>`;
   $('#bottomnav').innerHTML = NAV.map(mk).join('');
-  $('#sidenav').innerHTML = NAV.map(mk).join('') + '<div style="height:10px"></div>' + SIDE_EXTRA.map(mk).join('');
+  $('#sidenav').innerHTML = NAV.filter(([v]) => v !== 'menu').map(mk).join('') + '<div style="height:10px"></div>' + SIDE_EXTRA.map(mk).join('');
 }
 function syncChip() {
   const hasId = S.db.settings.clientId || localStorage.getItem('clientId');
