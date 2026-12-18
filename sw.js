@@ -1,5 +1,5 @@
 // Tiene l'app disponibile anche senza linea. I dati non passano di qui: stanno nel browser e su Drive.
-const CACHE = 'miei-conti-v1.2.1';
+const CACHE = 'miei-conti-v1.4.0';
 const FILES = ['./', './index.html', './app.css', './app.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 const LAZY = ['./vendor/pdf.min.mjs', './vendor/pdf.worker.min.mjs'];
 

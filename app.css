@@ -138,3 +138,4 @@ select.in{appearance:auto}
 .item .t{flex:1 1 auto}
 .okmark{color:var(--acc);font-weight:650}
 .selbar{position:sticky;top:64px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;background:var(--card);border:1px solid var(--acc);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.chart.c12{gap:3px}.chart.c12 .bars{gap:2px}.chart.c12 .bars div{width:9px}@media (min-width:700px){.chart.c12 .bars div{width:16px}}

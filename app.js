@@ -1,6 +1,6 @@
 'use strict';
 /* I miei conti — app personale, dati sul dispositivo + sincronizzazione con il proprio Google Drive. */
-const VERSION = '1.2.1';
+const VERSION = '1.4.0';
 const COLLS = ['accounts', 'categories', 'tx', 'recurring'];
 const GROUPS = [['bank', 'Banche'], ['cash', 'Contanti'], ['savings', 'Risparmi e investimenti'], ['loan', 'Prestiti da restituire'], ['other', 'Altri conti']];
 const SYM = { EUR: '€', PEN: 'S/', GBP: '£', USD: '$', AUD: 'A$', MXN: 'MX$', CLP: 'CLP' };
@@ -394,6 +394,17 @@ VIEWS.conti = () => {
     h += '</div>';
   }
   const lb = lucaBalance();
+  { // entrate e uscite per mese
+    const yr = S.p.hy || today().slice(0, 4); const ms = Array.from({ length: 12 }, (_, i) => `${yr}-${pad(i + 1)}`);
+    const ss = ms.map((k) => ({ k, ...monthSums(k) })); const top = Math.max(1, ...ss.map((x) => Math.max(x.inc, x.out)));
+    const lastM = yr === today().slice(0, 4) ? +today().slice(5, 7) : 12; const shown = ss.slice(0, lastM).reverse();
+    const ti = ss.reduce((a, x) => a + x.inc, 0), to = ss.reduce((a, x) => a + x.out, 0);
+    h += `<div class="section"><span>Entrate e uscite per mese</span><span class="row" style="gap:2px;text-transform:none;letter-spacing:0"><button class="iconbtn" data-hy="${+yr - 1}" aria-label="Anno precedente" style="width:34px;height:34px">${svg('back', 18)}</button><span class="num">${yr}</span><button class="iconbtn" data-hy="${+yr + 1}" aria-label="Anno successivo" style="width:34px;height:34px">${svg('next', 18)}</button></span></div>
+    <div class="card pad stack"><div class="row"><div class="legend"><span><i style="background:var(--acc)"></i>Entrate ${fmt0(ti)}</span><span><i style="background:var(--bar2)"></i>Uscite ${fmt0(to)}</span></div></div>
+    <div class="chart c12" role="img" aria-label="Entrate e uscite mese per mese nel ${yr}">${ss.map((x) => `<button class="col" data-go="calendario" data-m="${x.k}" style="border:0;background:transparent;padding:0;cursor:pointer" aria-label="${MONTHS[+x.k.slice(5) - 1]}: entrate ${fmt(x.inc)}, uscite ${fmt(x.out)}"><div class="bars"><div style="background:var(--acc);height:${Math.round((x.inc / top) * 120)}px"></div><div style="background:var(--bar2);height:${Math.round((x.out / top) * 120)}px"></div></div><span class="small muted">${MSHORT[+x.k.slice(5) - 1][0]}</span></button>`).join('')}</div>
+    <div class="small muted">In euro. Tocca un mese per aprirlo nel calendario.</div></div>
+    <div class="list" style="margin-top:8px">${shown.map((x) => `<button class="item" data-go="calendario" data-m="${x.k}"><span class="t"><span>${MONTHS[+x.k.slice(5) - 1][0].toUpperCase() + MONTHS[+x.k.slice(5) - 1].slice(1)}</span><span class="s num">entrate ${fmt(x.inc)} · uscite ${fmt(x.out)}</span></span><span class="v num ${x.inc - x.out >= 0 ? 'pos' : ''}">${fmt(x.inc - x.out, 'EUR', true)}</span></button>`).join('')}</div>`;
+  }
   h += `<div class="section"><span>Con Luca</span></div><div class="list"><button class="item" data-go="luca"><span class="t"><span>Luca ti deve</span>${todo ? `<span class="s">${todo} spese da assegnare</span>` : ''}</span><span class="v num">${fmt(lb)}</span></button></div>`;
   const rec = live('tx').sort((a, b) => b.date.localeCompare(a.date) || (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 6);
   h += `<div class="section"><span>Ultimi movimenti</span><button class="btn small ghost" data-go="movimenti">Tutti</button></div><div class="list">${rec.map((t) => txRow(t)).join('') || '<div class="empty">Ancora nessun movimento</div>'}</div>`;
@@ -565,6 +576,7 @@ function lineChart(vals, labels, sel) {
     <polyline points="${pts}" fill="none" stroke="#1E5E58" stroke-width="2.2" stroke-linejoin="round"/>
     ${vals.map((v, i) => `<g data-cm="${i}" style="cursor:pointer"><rect x="${x(i) - 12}" y="${pt - 10}" width="24" height="${H - pt + 6}" fill="transparent"/><circle cx="${x(i)}" cy="${yv(v)}" r="${i === sel ? 5 : 3.2}" fill="${i === sel ? '#1E5E58' : '#fff'}" stroke="#1E5E58" stroke-width="2"/><text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="${i === sel ? '#1E5E58' : '#6B6760'}" font-weight="${i === sel ? 700 : 400}">${labels[i]}</text></g>`).join('')}
     <text x="${pl}" y="9" font-size="10" fill="#6B6760">max ${fmt0(max)}</text>
+    ${sel >= 0 ? `<text x="${Math.min(W - 30, Math.max(30, x(sel)))}" y="${Math.max(10, yv(vals[sel]) - 10)}" text-anchor="middle" font-size="11" font-weight="700" fill="#1E5E58">${fmt0(vals[sel])}</text>` : ''}
   </svg>`;
 }
 VIEWS.categoria = () => {
@@ -578,7 +590,7 @@ VIEWS.categoria = () => {
   const subs = {}; if (isTop) for (const t of list) { const k = t.categoryId === c.id ? c.name : cat(t.categoryId)?.name; subs[k] = (subs[k] || 0) + eurOf(t); }
   const subRows = Object.entries(subs).sort((a, b) => b[1] - a[1]); const sMax = subRows[0]?.[1] || 1;
   return `<div class="row" style="margin-top:2px"><button class="iconbtn" data-go="categoria" data-id="${c?.id || '-'}" data-y="${+y - 1}" aria-label="Anno precedente">${svg('back')}</button><strong style="font-size:18px">${y}</strong><button class="iconbtn" data-go="categoria" data-id="${c?.id || '-'}" data-y="${+y + 1}" aria-label="Anno successivo">${svg('next')}</button></div>
-  <div class="grid2" style="margin-top:6px"><div class="kpi"><span>Totale ${y}</span><span class="num">${fmt(tot)}</span></div><div class="kpi"><span>Media al mese</span><span class="num">${fmt(tot / Math.max(1, nM))}</span></div></div>
+  <div class="grid2" style="margin-top:6px"><div class="kpi"><span>Totale ${y}</span><span class="num">${fmt(tot)}</span></div><div class="kpi ${mSel ? 'dark' : ''}"><span>${mSel ? MONTHS[+mSel.slice(5) - 1][0].toUpperCase() + MONTHS[+mSel.slice(5) - 1].slice(1) + ' ' + y : 'Mese'}</span><span class="num">${mSel ? fmt(vals[+mSel.slice(5) - 1]) : '—'}</span>${mSel ? '' : '<span class="s small muted">Tocca un mese sul grafico</span>'}</div></div>
   <div class="card pad" style="margin-top:10px">${lineChart(vals, MSHORT, mSel ? +mSel.slice(5) - 1 : -1)}<div class="small muted" style="margin-top:4px">Importi in euro. Tocca un mese per vedere solo quelle voci.</div></div>
   ${subRows.length > 1 ? `<div class="section"><span>Sottocategorie${mSel ? ' · ' + MONTHS[+mSel.slice(5) - 1] : ''}</span></div><div class="card pad stack">${subRows.map(([k, v]) => `<div class="stack" style="gap:4px"><div class="row"><span style="font-size:13px">${esc(k)}</span><span class="num" style="font-size:13px;color:var(--ink2)">${fmt(v)}</span></div><div class="bar"><div style="width:${Math.max(1.5, (v / sMax) * 100)}%"></div></div></div>`).join('')}</div>` : ''}
   <div class="section"><span>${mSel ? MONTHS[+mSel.slice(5) - 1] + ' ' + y : 'Tutto il ' + y} · ${list.length} voci</span>${mSel ? `<button class="btn small ghost" data-go="categoria" data-id="${c?.id || '-'}" data-y="${y}">Tutto l'anno</button>` : ''}</div>
@@ -659,11 +671,12 @@ function bankResult(a) {
   const bal = balances(to)[a.id] || 0; const bankBal = P.endBalance;
   const diff = typeof bankBal === 'number' ? r2(bankBal - bal) : null;
   const opts = live('categories').filter((c) => !c.archived).sort((x, y) => catPath(x.id).localeCompare(catPath(y.id)));
-  const catSel = (r, i) => `<select class="in" data-bank-cat="${i}" style="padding:6px 8px;font-size:13px"><option value="">Categoria…</option>${opts.filter((c) => c.type === (r.amount < 0 ? 'out' : 'in')).map((c) => `<option value="${c.id}" ${guessCat(r) === c.id ? 'selected' : ''}>${esc(catPath(c.id))}</option>`).join('')}<option value="transfer">Trasferimento tra miei conti</option></select>`;
+  const catSel = (r, i) => `<select class="in" data-bank-cat="${i}" style="padding:6px 8px;font-size:13px"><option value="">Categoria…</option>${opts.filter((c) => c.type === (r.amount < 0 ? 'out' : 'in')).map((c) => `<option value="${c.id}" ${guessCat(r) === c.id ? 'selected' : ''}>${esc(catPath(c.id))}</option>`).join('')}<option value="transfer" ${guessCat(r) === 'transfer' ? 'selected' : ''}>Trasferimento tra miei conti</option></select>`;
   let h = `<div class="grid4" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))"><div class="kpi"><span>Periodo del file</span><span class="num" style="font-size:15px">${dLabel(from)} – ${dLabel(to)}</span></div><div class="kpi"><span>Saldo nell'app al ${dLabel(to)}</span><span class="num">${fmt(bal, a.currency)}</span></div><div class="kpi"><span>Saldo della banca</span><span class="num">${typeof bankBal === 'number' ? fmt(bankBal, a.currency) : '<input class="in" inputmode="decimal" placeholder="Scrivilo qui" data-bank-bal style="padding:6px 8px">'}</span></div>
   <div class="kpi ${diff === 0 ? 'dark' : ''}" style="${diff ? 'background:var(--warn-bg);color:var(--warn)' : ''}"><span>Differenza</span><span class="num">${diff === null ? '—' : fmt(diff, a.currency) + (diff === 0 ? ' · i conti tornano' : '')}</span></div></div>`;
   h += `<div class="section"><span>Nel file ma non nell'app (${missing.length})</span>${missing.length ? '<button class="btn small" data-action="bank-add-all">Aggiungi tutti</button>' : ''}</div>`;
   h += missing.length ? `<div class="scroll"><table class="tbl"><thead><tr><th style="width:14%">Data</th><th style="width:38%">Descrizione</th><th class="r" style="width:16%">Importo</th><th style="width:32%">Categoria</th></tr></thead><tbody>${missing.map((r) => { const i = rows.indexOf(r); return `<tr><td class="num">${dLabel(r.date)}</td><td>${esc(r.desc)}</td><td class="r num">${fmt(r.amount, a.currency, true)}</td><td><div class="row" style="gap:6px">${catSel(r, i)}<button class="btn small" data-bank-add="${i}">Aggiungi</button></div></td></tr>`; }).join('')}</tbody></table></div>` : '<div class="card pad small muted">Nessuno: tutto quello che c\'è nel file è già nell\'app.</div>';
+  if (missing.length) h += `<div class="small muted" style="margin:6px 2px"><b>Aggiungi</b> apre il modulo completo, già compilato: puoi cambiare nota, etichette, Con Luca e chi ha pagato prima di salvare. <b>Aggiungi tutti</b> li inserisce subito con la categoria scelta; quelli in soles finiscono tra le spese da assegnare con Luca.</div>`;
   h += `<div class="section"><span>Nell'app ma non nel file (${extra.length})</span></div>`;
   h += extra.length ? `<div class="list">${extra.map((t) => txRow(t, false)).join('')}</div><div class="small muted" style="margin:6px 2px">Controlla se sono stati registrati due volte, con l'importo sbagliato o sul conto sbagliato.</div>` : '<div class="card pad small muted">Nessuno.</div>';
   h += `<div class="section"><span>Già nell'app (${rows.length - missing.length})</span></div>`;
@@ -680,6 +693,7 @@ function guessCat(r) {
   const prev = live('tx').filter((t) => t.bankDesc && t.categoryId).find((t) => t.bankDesc.toUpperCase().slice(0, 18) === d.slice(0, 18));
   if (prev) return prev.categoryId;
   const a = acc(BANK.accountId);
+  if (/^WARDA\b|EXCHANGED TO|TRANSF\.|INTERNATIONAL TRANSFER|TRANSFER TO|RETIRO EFECTIVO|PRELIEVO/.test(d)) return 'transfer';
   if (/COMMISSION|CANONE|BOLLO|IMPUESTO ITF|FEE|MANTENIMIENTO/.test(d)) return findCat('Commissioni banca', a?.name) || findCat('Commissioni banca');
   if (/SORGENIA|SCG GAS|ENEL/.test(d)) return findCat('Casa Italia', 'Bollette');
   if (/UNOBRAVO/.test(d)) return findCat('Crescita personale', 'Terapia');
@@ -1004,9 +1018,10 @@ function catsForm() {
 /* ---------------- eventi ---------------- */
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#sheet')) return;
-  const el = e.target.closest('[data-sel],[data-go],[data-action],[data-edit],[data-day],[data-rp],[data-rp-open],[data-rp-nav],[data-luca],[data-bank-add],[data-gr-ty],[data-mv],[data-cm]');
+  const el = e.target.closest('[data-hy],[data-sel],[data-go],[data-action],[data-edit],[data-day],[data-rp],[data-rp-open],[data-rp-nav],[data-luca],[data-bank-add],[data-gr-ty],[data-mv],[data-cm]');
   if (!el) return;
   const d = el.dataset;
+  if (d.hy) { S.p = { ...S.p, hy: d.hy }; return render(); }
   if (d.go) { const p = {}; if (d.id) p.id = d.id; if (d.m) p.m = d.m; if (d.y) p.y = d.y; if (d.ty) p.ty = d.ty; if (d.all) p.all = 1; return go(d.go, p); }
   if (d.sel) {
     const id = d.sel; const vis = S.visible || [];
@@ -1094,24 +1109,36 @@ document.addEventListener('change', async (e) => {
     render(); return;
   }
 });
+function bankTarget(r, a) {
+  // conto di arrivo/partenza per i trasferimenti: Warda se la banca lo dice, altrimenti un'altra banca
+  const warda = live('accounts').find((x) => /warda/i.test(x.name) && x.id !== a.id);
+  if (/WARDA/i.test(r.desc) && warda) return warda.id;
+  if (/RETIRO|CAJERO|ATM|PRELIEVO/i.test(r.desc)) { const cash = live('accounts').find((x) => x.group === 'cash' && x.currency === a.currency && !x.archived); if (cash) return cash.id; }
+  return live('accounts').find((x) => x.id !== a.id && x.group === 'bank' && !x.archived)?.id || null;
+}
+function bankPreset(r, a, c) {
+  const base = { id: 'k-' + r.ref, date: r.date, note: r.desc, bankDesc: r.desc, bankRef: r.ref, labels: [], source: 'banca' };
+  if (c === 'transfer') { const out = r.amount < 0; const other = bankTarget(r, a); return { ...base, type: 'transfer', amount: Math.abs(r.amount), toAmount: Math.abs(r.amount), accountId: out ? a.id : other, toAccountId: out ? other : a.id, categoryId: null, luca: null }; }
+  return { ...base, type: r.amount < 0 ? 'out' : 'in', amount: Math.abs(r.amount), accountId: a.id, categoryId: c || null, luca: r.amount < 0 ? { mode: 'none', paidBy: 'me' } : null };
+}
 function bankAdd(idxs) {
-  const a = acc(BANK.accountId); let n = 0;
+  const a = acc(BANK.accountId); let n = 0, skipped = 0;
+  if (idxs.length === 1) { // un movimento: si apre il modulo completo (nota, etichette, Con Luca, chi ha pagato…)
+    const i = idxs[0]; const r = BANK.parsed.rows[i]; if (r.match) return;
+    const c = $(`[data-bank-cat="${i}"]`)?.value || guessCat(r);
+    return txForm(null, bankPreset(r, a, c));
+  }
   for (const i of idxs) {
     const r = BANK.parsed.rows[i]; if (r.match) continue;
-    const sel = $(`[data-bank-cat="${i}"]`); const c = sel?.value || guessCat(r);
-    if (!c && idxs.length === 1) { toast('Scegli la categoria'); sel?.focus(); return; }
-    const id = 'k-' + r.ref; const base = { id, date: r.date, accountId: a.id, note: r.desc, bankDesc: r.desc, bankRef: r.ref, labels: [], source: 'banca', updatedAt: now() };
-    if (c === 'transfer') {
-      const out = r.amount < 0; const other = live('accounts').find((x) => x.id !== a.id && x.group === 'bank' && !x.archived)?.id;
-      r.match = 'pending';
-      return txForm(null, { type: 'transfer', date: r.date, amount: Math.abs(r.amount), accountId: out ? a.id : other, toAccountId: out ? other : a.id, note: r.desc, bankRef: r.ref, bankDesc: r.desc, source: 'banca' });
-    }
-    const t = { ...base, type: r.amount < 0 ? 'out' : 'in', amount: Math.abs(r.amount), categoryId: c || null, luca: r.amount < 0 ? (a.currency === 'PEN' ? null : { mode: 'none', paidBy: 'me' }) : null, lucaTodo: r.amount < 0 && a.currency === 'PEN' };
-    if (!c) t.needsCheck = true;
+    const c = $(`[data-bank-cat="${i}"]`)?.value || guessCat(r);
+    const t = { ...bankPreset(r, a, c), updatedAt: now() };
+    if (t.type === 'transfer' && !t.toAccountId) { skipped++; continue; }
+    if (t.type !== 'transfer' && !c) t.needsCheck = true;
+    if (t.type === 'out' && a.currency === 'PEN') { t.luca = null; t.lucaTodo = true; }
     t.eur = r2(toEur(t.amount, a.currency, t.date));
-    S.db.tx[id] = t; r.match = id; n++;
+    S.db.tx[t.id] = t; r.match = t.id; n++;
   }
-  save(); render(); toast(n === 1 ? 'Aggiunto' : `Aggiunti ${n} movimenti`);
+  save(); render(); toast(`Aggiunti ${n} movimenti${skipped ? ` · ${skipped} da aggiungere a mano` : ''}`);
 }
 function exportRp() {
   const rows = [['Data', 'Conto', 'Categoria', 'Nota', 'Importo', 'Valuta', 'Euro', 'Etichette']];
